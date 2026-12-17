@@ -329,13 +329,58 @@ Popup {
                         }
                     }
                     SettingRow {
-                        title: qsTr("Update links when renaming")
-                        subtitle: qsTr("Rewrites [[links]] in other notes to the new name")
+                        title: qsTr("Update links when renaming or moving")
+                        subtitle: qsTr("Rewrites links in other notes to the new name or place")
                         MSwitch { checked: Prefs.updateLinks; onToggled: Prefs.updateLinks = !Prefs.updateLinks }
                     }
                     SettingRow {
                         title: qsTr("Ask before moving to the trash")
                         MSwitch { checked: Prefs.confirmTrash; onToggled: Prefs.confirmTrash = !Prefs.confirmTrash }
+                    }
+                }
+
+                // ---------------- history
+                Group {
+                    title: qsTr("History")
+                    SettingRow {
+                        divider: false
+                        title: qsTr("Keep note history")
+                        subtitle: qsTr("Earlier versions of each note, stored outside the notes folder")
+                        MSwitch { checked: Prefs.historyEnabled; onToggled: Prefs.historyEnabled = !Prefs.historyEnabled }
+                    }
+                    SettingRow {
+                        title: qsTr("Keep a version every")
+                        subtitle: qsTr("While you edit; bigger changes always keep one")
+                        enabled: Prefs.historyEnabled
+                        opacity: enabled ? 1 : 0.5
+                        Choice {
+                            options: [ { value: 2, label: qsTr("2 min") }, { value: 5, label: qsTr("5 min") },
+                                       { value: 15, label: qsTr("15 min") }, { value: 60, label: qsTr("1 hour") } ]
+                            value: Prefs.historyInterval
+                            onPicked: (v) => Prefs.historyInterval = v
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("Keep versions for")
+                        subtitle: qsTr("The newest 5 of each note are always kept")
+                        enabled: Prefs.historyEnabled
+                        opacity: enabled ? 1 : 0.5
+                        Choice {
+                            options: [ { value: 7, label: qsTr("A week") }, { value: 30, label: qsTr("A month") },
+                                       { value: 365, label: qsTr("A year") }, { value: 0, label: qsTr("Forever") } ]
+                            value: Prefs.historyDays
+                            onPicked: (v) => Prefs.historyDays = v
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("History folder")
+                        subtitle: NoteHistory.folder().replace(/^\/home\/[^/]+/, "~").replace(/^\/root/, "~")
+                        FilledButton {
+                            text: qsTr("Open")
+                            icon: "external"
+                            tonal: true
+                            onClicked: { NoteStore.ensureDir(NoteHistory.folder()); Qt.openUrlExternally("file://" + NoteHistory.folder()) }
+                        }
                     }
                 }
 

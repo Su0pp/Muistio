@@ -277,6 +277,7 @@ ApplicationWindow {
         onOpenNoteNewTab: (path) => win.openNote(path, true)
         onRequestCheatsheet: cheatsheet.open()
         onRequestSettings: settings.open()
+        onRequestMove: (path) => movePicker.openFor(path)
         onOpenMatch: (path, start, length) => {
             win.openNote(path)
             Qt.callLater(() => editor.revealMatch(start, length))
@@ -391,6 +392,8 @@ ApplicationWindow {
                 else if (id === "prevTab") win.cycleTab(-1)
                 else if (id === "help") cheatsheet.open()
                 else if (id === "settings") settings.open()
+                else if (id === "history") win.showHistory()
+                else if (id === "move" && NoteStore.isInside(editor.path)) movePicker.openFor(editor.path)
             }
         }
     }
@@ -404,6 +407,24 @@ ApplicationWindow {
         onConfirmed: {
             if (NoteStore.trash(targetPath) && sidebar.selectedPath === targetPath)
                 sidebar.selectedPath = ""
+        }
+    }
+
+    function showHistory() {
+        if (editor.path === "" || editor.path === "graph:") return
+        editor.save()
+        historyDialog.openFor(editor.path)
+    }
+    HistoryDialog {
+        id: historyDialog
+        onRestored: snack.show(qsTr("Restored the earlier version. The text from before is in history too."))
+    }
+
+    MovePicker {
+        id: movePicker
+        onChosen: (path, folder) => {
+            const moved = NoteStore.move(path, folder)
+            if (moved !== "") sidebar.selectedPath = moved
         }
     }
 
@@ -470,6 +491,8 @@ ApplicationWindow {
             { title: qsTr("Quick switcher: open a note"), icon: "search", shortcut: "Ctrl+O", run: () => switcher.open() },
             { title: qsTr("Search all notes"), icon: "search", shortcut: "Ctrl+Shift+F", run: () => { win.sidebarShown = true; sidebar.showFullSearch() } },
             { title: qsTr("Find in note"), icon: "search", shortcut: "Ctrl+F", available: () => editor.path !== "", run: () => editor.openFind() },
+            { title: qsTr("Note history"), icon: "history", shortcut: "Ctrl+Shift+H", available: () => editor.path !== "", run: () => win.showHistory() },
+            { title: qsTr("Move note to…"), icon: "folderMove", available: () => NoteStore.isInside(editor.path), run: () => movePicker.openFor(editor.path) },
             { title: qsTr("Replace in note"), icon: "replace", shortcut: "Ctrl+H", available: () => editor.path !== "" && editor.mode !== "read", run: () => editor.openFind(undefined, true) },
             { title: qsTr("Show tags"), icon: "tag", shortcut: "", run: () => { win.sidebarShown = true; sidebar.view = "tags" } },
             { title: qsTr("Toggle sidebar"), icon: "sidebar", shortcut: "Ctrl+\\", run: () => win.sidebarShown = !win.sidebarShown },
@@ -542,6 +565,7 @@ ApplicationWindow {
     Shortcut { sequence: StandardKey.Save; onActivated: editor.save() }
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: { if (!win.sidebarShown) win.sidebarShown = true; sidebar.showFullSearch() } }
     Shortcut { sequence: "Ctrl+F"; enabled: editor.path !== ""; onActivated: editor.openFind() }
+    Shortcut { sequence: "Ctrl+Shift+H"; enabled: editor.path !== ""; onActivated: win.showHistory() }
     Shortcut { sequence: "Ctrl+H"; enabled: editor.path !== "" && editor.mode !== "read"; onActivated: editor.openFind(undefined, true) }
     Shortcut { sequence: "Ctrl+O"; onActivated: switcher.open() }
     Shortcut { sequence: "Ctrl+Shift+B"; onActivated: win.showPanel("links") }

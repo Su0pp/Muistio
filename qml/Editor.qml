@@ -486,6 +486,7 @@ Item {
             ed.loading = true
             area.text = NoteStore.readNote(p)
             ed.savedText = area.text
+            hl.applyFolds() // new text: folded sections need hiding again
             ed.updateOutline()
             area.cursorPosition = Math.min(pos, area.length)
             ed.loading = false
@@ -589,6 +590,8 @@ Item {
             onTriggered: NoteStore.togglePin(ed.path)
         }
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: ed.focusTitle() }
+        MAction { text: qsTr("Move to…"); iconName: "folderMove"; hidden: !NoteStore.isInside(ed.path); onTriggered: ed.appShortcut("move") }
+        MAction { text: qsTr("Note history"); iconName: "history"; onTriggered: ed.appShortcut("history") }
         MAction { text: qsTr("Collapse all headings"); iconName: "foldAll"; onTriggered: ed.foldAll() }
         MAction { text: qsTr("Expand all headings"); iconName: "chevronDown"; hidden: ed.folded.length === 0; onTriggered: ed.unfoldAll() }
         MAction { text: qsTr("Formatting cheatsheet"); iconName: "help"; onTriggered: ed.showCheatsheet() }

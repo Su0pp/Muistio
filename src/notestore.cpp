@@ -29,6 +29,7 @@ NoteStore::NoteStore(QObject *parent)
     if (root.startsWith(QStringLiteral("~/")))
         root = QDir::homePath() + root.mid(1);
     m_root = QDir::cleanPath(QDir(root).absolutePath());
+    m_history.setRoot(m_root);
     if (!QDir().mkpath(m_root))
         QTimer::singleShot(0, this, [this] {
             emit errorOccurred(tr("Couldn't create the notes folder %1").arg(m_root));
@@ -362,6 +363,17 @@ bool NoteStore::writeNote(const QString &path, const QString &text)
 {
     if (!insideRoot(path) && !isExternal(path))
         return false;
+    // keep the text from before this stretch of editing (at most every few minutes)
+    {
+        QString before = m_lastKnown.value(path);
+        if (before.isNull()) {
+            const auto it = m_notes.constFind(path);
+            if (it != m_notes.constEnd())
+                before = it->text;
+        }
+        if (!before.isEmpty() && before != text)
+            m_history.snapshot(path, before, QStringLiteral("edit"));
+    }
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly)) {
         emit errorOccurred(tr("Couldn't save %1").arg(QFileInfo(path).fileName()));
@@ -392,6 +404,8 @@ void NoteStore::onFileChanged(const QString &path)
         const QString text = readFile(path, &ok);
         if (!ok || m_lastKnown.value(path) == text)
             return;
+        // changed outside Muistio: keep what it was
+        m_history.snapshot(path, m_lastKnown.value(path), QStringLiteral("outside"), true);
         m_lastKnown.insert(path, text);
         emit noteChangedOnDisk(path);
     });
@@ -489,15 +503,80 @@ QString NoteStore::rename(const QString &path, const QString &newName)
         return {};
     }
 
-    emit aboutToModifyFiles(); // lets the editor flush unsaved text first
-    // rewrite [[links]] while the index still knows the old name
-    const bool updateLinks = m_settings.value(QStringLiteral("updateLinks"), true).toBool();
-    const int updated = (fi.isDir() || !updateLinks || external) ? 0 : updateLinksAfterRename(source, target);
-    const bool ok = fi.isDir() ? QDir().rename(source, target) : QFile::rename(source, target);
-    if (!ok) {
-        emit errorOccurred(tr("Couldn't rename “%1”").arg(fi.fileName()));
+    return relocate(source, target, external);
+}
+
+QString NoteStore::move(const QString &path, const QString &destFolder)
+{
+    const QFileInfo fi(path);
+    const QString source = QDir::cleanPath(fi.absoluteFilePath());
+    const QString dest = QDir::cleanPath(destFolder.isEmpty() ? m_root : destFolder);
+    if (!fi.exists() || !insideRoot(source) || source == m_root)
+        return {};
+    if (!QFileInfo(dest).isDir() || (dest != m_root && !insideRoot(dest)))
+        return {};
+    if (fi.absolutePath() == dest)
+        return source; // already there
+    if (fi.isDir() && (dest == source || dest.startsWith(source + QLatin1Char('/')))) {
+        emit errorOccurred(tr("A folder can't go inside itself"));
         return {};
     }
+    const QString target = dest + QLatin1Char('/') + fi.fileName();
+    if (QFileInfo::exists(target)) {
+        emit errorOccurred(tr("“%1” already has something called “%2”")
+                               .arg(dest == m_root ? tr("Notes") : QFileInfo(dest).fileName(), fi.fileName()));
+        return {};
+    }
+    return relocate(source, target, false);
+}
+
+QStringList NoteStore::allFolders() const
+{
+    QStringList out;
+    QDirIterator it(m_root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString p = QDir::cleanPath(it.next());
+        // skip hidden folders and anything inside them
+        if (p.mid(m_root.size()).contains(QLatin1String("/.")))
+            continue;
+        out << p;
+    }
+    QCollator c;
+    c.setNumericMode(true);
+    c.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(out.begin(), out.end(), [&c](const QString &a, const QString &b) { return c.compare(a, b) < 0; });
+    out.prepend(m_root);
+    return out;
+}
+
+// The shared second half of rename and move: links, history, pins, open note.
+QString NoteStore::relocate(const QString &source, const QString &target, bool external)
+{
+    const QFileInfo fi(source);
+    emit aboutToModifyFiles(); // lets the editor flush unsaved text first
+
+    // every file that changes path (a folder brings its contents along)
+    QHash<QString, QString> moves;
+    if (fi.isDir()) {
+        moves.insert(source, target);
+        QDirIterator it(source, QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString p = QDir::cleanPath(it.next());
+            moves.insert(p, target + p.mid(source.size()));
+        }
+    } else {
+        moves.insert(source, target);
+    }
+
+    // rewrite links while the index and disk still have the old paths
+    const bool updateLinks = m_settings.value(QStringLiteral("updateLinks"), true).toBool();
+    const int updated = (!updateLinks || external) ? 0 : updateLinksForMoves(moves);
+    const bool ok = fi.isDir() ? QDir().rename(source, target) : QFile::rename(source, target);
+    if (!ok) {
+        emit errorOccurred(tr("Couldn't move “%1”").arg(fi.fileName()));
+        return {};
+    }
+    m_history.moved(source, target);
 
     const QString prefix = source + QLatin1Char('/');
     if (fi.isDir()) {
@@ -513,9 +592,14 @@ QString NoteStore::rename(const QString &path, const QString &newName)
         m_expanded = updated;
         saveExpanded();
     }
+    // the folder it went into opens, so the moved item stays in view
+    for (QString d = QFileInfo(target).absolutePath(); d.startsWith(m_root + QLatin1Char('/')); d = QFileInfo(d).absolutePath())
+        m_expanded.insert(d);
+    saveExpanded();
 
-    if (m_lastKnown.contains(source))
-        m_lastKnown.insert(target, m_lastKnown.take(source));
+    for (auto it = moves.cbegin(); it != moves.cend(); ++it)
+        if (m_lastKnown.contains(it.key()))
+            m_lastKnown.insert(it.value(), m_lastKnown.take(it.key()));
     if (external) {
         m_external.remove(source);
         m_external.insert(target);
@@ -1163,6 +1247,7 @@ QVariantMap NoteStore::replaceInNotes(const QString &query, const QVariantMap &o
         const QString after = Search::applyReplacements(n.text, hits);
         if (after == n.text)
             continue;
+        m_history.snapshot(n.path, n.text, QStringLiteral("replace"), true);
         if (!writeNote(n.path, after))
             continue;
         backup.insert(n.path, {n.text, after});
@@ -1175,6 +1260,29 @@ QVariantMap NoteStore::replaceInNotes(const QString &query, const QVariantMap &o
     for (const QString &p : std::as_const(changed))
         emit noteChangedOnDisk(p);
     return {{"notes", notes}, {"replaced", replaced}};
+}
+
+bool NoteStore::restoreVersion(const QString &path, const QString &id)
+{
+    const QString old = m_history.versionText(id);
+    if (old.isNull() || !QFileInfo::exists(path))
+        return false;
+    emit aboutToModifyFiles(); // the editor saves what's on screen first
+    bool ok = false;
+    const QString now = readFile(path, &ok);
+    if (ok && now == old)
+        return true;
+    if (ok)
+        m_history.snapshot(path, now, QStringLiteral("restore"), true);
+    if (!writeNote(path, old))
+        return false;
+    emit noteChangedOnDisk(path);
+    return true;
+}
+
+void NoteStore::copyText(const QString &text) const
+{
+    QGuiApplication::clipboard()->setText(text);
 }
 
 QVariantMap NoteStore::undoReplace()
@@ -1286,54 +1394,114 @@ QString NoteStore::linkTextFor(const QString &path, const QString &fromPath) con
     return path.mid(m_root.size() + 1).chopped(QFileInfo(path).suffix().size() + 1);
 }
 
-int NoteStore::updateLinksAfterRename(const QString &oldPath, const QString &newPath)
+// Rewrites links in all notes after files move (old path -> new path; a moved
+// folder is in the map too). Runs before the move, while disk and index still
+// have the old paths. Handles [[wiki links]] that name a path or a renamed
+// note, and relative Markdown links and images, including the ones inside the
+// moved notes themselves. Returns how many notes changed.
+int NoteStore::updateLinksForMoves(const QHash<QString, QString> &moves)
 {
-    // called before the file is renamed: index and disk still have the old name
-    const QString oldName = QFileInfo(oldPath).completeBaseName();
-    const QString newName = QFileInfo(newPath).completeBaseName();
-    const QString oldRel = oldPath.mid(m_root.size() + 1).chopped(QFileInfo(oldPath).suffix().size() + 1);
-    const QString newRel = newPath.mid(m_root.size() + 1).chopped(QFileInfo(newPath).suffix().size() + 1);
-    static const QRegularExpression wikiRe(QStringLiteral("(!?\\[\\[)([^\\[\\]|#\\n]*)((?:#[^\\[\\]|\\n]*)?(?:\\|[^\\]\\n]*)?\\]\\])"));
+    auto mapPath = [&moves](const QString &p) {
+        const auto it = moves.constFind(p);
+        if (it != moves.constEnd())
+            return it.value();
+        for (auto m = moves.cbegin(); m != moves.cend(); ++m)
+            if (p.startsWith(m.key() + QLatin1Char('/')))
+                return m.value() + p.mid(m.key().size());
+        return p;
+    };
+    auto relNoExt = [this](const QString &p) {
+        return p.mid(m_root.size() + 1).chopped(QFileInfo(p).suffix().size() + 1);
+    };
+    static const QRegularExpression wikiRe(
+        QStringLiteral("(!?\\[\\[)([^\\[\\]|#\\n]*)((?:#[^\\[\\]|\\n]*)?(?:\\|[^\\]\\n]*)?\\]\\])"));
+    static const QRegularExpression mdRe(
+        QStringLiteral("(!?\\[[^\\]\\n]*\\]\\()(<[^>\\n]+>|[^)\\s]+)((?:\\s+\"[^\"\\n]*\")?\\))"));
 
     int changedFiles = 0;
     const QList<NoteInfo> notes = m_notes.values();
     for (const NoteInfo &n : notes) {
         const QString from = n.path;
-        bool refers = false;
-        for (const QString &raw : n.links)
-            if (!raw.startsWith(QLatin1String("md:")) && resolveWikiLink(raw, from) == oldPath) {
-                refers = true;
-                break;
-            }
-        if (!refers)
-            continue;
-        QString out;
-        int last = 0;
+        const QString newFrom = mapPath(from);
+        QString text = n.text;
         bool changed = false;
-        for (auto it = wikiRe.globalMatch(n.text); it.hasNext();) {
-            const auto m = it.next();
-            const QString target = m.captured(2).trimmed();
-            if (target.isEmpty() || resolveWikiLink(target, from) != oldPath)
-                continue;
-            QString replacement;
-            if (target.compare(oldRel, Qt::CaseInsensitive) == 0 || target.contains(QLatin1Char('/')))
-                replacement = newRel;
-            else
-                replacement = newName;
-            Q_UNUSED(oldName);
-            out += n.text.mid(last, m.capturedStart(2) - last) + replacement;
-            last = m.capturedEnd(2);
-            changed = true;
+
+        // [[wiki links]]
+        {
+            QString out;
+            int last = 0;
+            for (auto it = wikiRe.globalMatch(text); it.hasNext();) {
+                const auto m = it.next();
+                const QString t = m.captured(2).trimmed();
+                if (t.isEmpty())
+                    continue;
+                const QString old = resolveWikiLink(t, from);
+                const QString now = old.isEmpty() ? old : mapPath(old);
+                if (old.isEmpty() || now == old)
+                    continue;
+                // a path stays a path; a bare name only changes if the name did
+                QString replacement;
+                if (t.contains(QLatin1Char('/')))
+                    replacement = relNoExt(now);
+                else if (QFileInfo(now).completeBaseName() != QFileInfo(old).completeBaseName())
+                    replacement = QFileInfo(now).completeBaseName();
+                else
+                    continue;
+                out += text.mid(last, m.capturedStart(2) - last) + replacement;
+                last = m.capturedEnd(2);
+                changed = true;
+            }
+            if (last > 0)
+                text = out + text.mid(last);
         }
+
+        // [text](relative/link.md) and ![](images/a.png)
+        {
+            QString out;
+            int last = 0;
+            for (auto it = mdRe.globalMatch(text); it.hasNext();) {
+                const auto m = it.next();
+                QString dest = m.captured(2);
+                const bool angle = dest.startsWith(QLatin1Char('<'));
+                if (angle)
+                    dest = dest.mid(1, dest.size() - 2);
+                if (dest.isEmpty() || dest.startsWith(QLatin1Char('#')) || dest.startsWith(QLatin1Char('/'))
+                    || dest.contains(QLatin1String("://")) || dest.startsWith(QLatin1String("mailto:")))
+                    continue;
+                const QString old = resolveRelative(dest, from);
+                if (old.isEmpty() || !QFileInfo::exists(old))
+                    continue;
+                const QString now = mapPath(old);
+                if (now == old && newFrom == from)
+                    continue;
+                QString rel = QDir(QFileInfo(newFrom).absolutePath()).relativeFilePath(now);
+                const int hash = dest.indexOf(QLatin1Char('#'));
+                if (hash >= 0)
+                    rel += dest.mid(hash);
+                QString written;
+                if (angle)
+                    written = QLatin1Char('<') + rel + QLatin1Char('>');
+                else
+                    written = QString(rel).replace(QLatin1Char(' '), QLatin1String("%20"));
+                if (written == m.captured(2))
+                    continue;
+                out += text.mid(last, m.capturedStart(2) - last) + written;
+                last = m.capturedEnd(2);
+                changed = true;
+            }
+            if (last > 0)
+                text = out + text.mid(last);
+        }
+
         if (!changed)
             continue;
-        out += n.text.mid(last);
-        QSaveFile f(n.path);
+        m_history.snapshot(from, n.text, QStringLiteral("links"), true);
+        QSaveFile f(from);
         if (f.open(QIODevice::WriteOnly)) {
-            f.write(out.toUtf8());
+            f.write(text.toUtf8());
             if (f.commit()) {
                 ++changedFiles;
-                // let the open note reload from disk (lastKnown differs)
+                m_notes[from].text = text; // the open note reloads: lastKnown differs
             }
         }
     }
@@ -1889,6 +2057,7 @@ bool NoteStore::setRootPath(const QString &path)
     m_lastKnown.clear();
     m_expanded.clear();
     m_root = p;
+    m_history.setRoot(m_root);
     m_settings.setValue(QStringLiteral("notesDir"), p);
     m_settings.remove(QStringLiteral("expanded"));
     m_settings.remove(QStringLiteral("pinned"));

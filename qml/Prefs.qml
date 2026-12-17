@@ -17,6 +17,9 @@ QtObject {
     property bool confirmTrash: NoteStore.setting("confirmTrash", true)
     property int scrollSpeed: NoteStore.setting("scrollSpeed", 100)        // percent
     property bool smoothScroll: NoteStore.setting("smoothScroll", true)
+    property bool historyEnabled: NoteStore.setting("historyEnabled", true)
+    property int historyInterval: NoteStore.setting("historyInterval", 5)   // minutes
+    property int historyDays: NoteStore.setting("historyDays", 30)          // 0 = forever
 
     // Before 0.7.2 a wheel notch on Wayland scrolled 15 px × speed; now it's
     // 50 px × speed everywhere. Convert a saved speed so it feels the same.
@@ -42,4 +45,7 @@ QtObject {
     onConfirmTrashChanged: NoteStore.setSetting("confirmTrash", confirmTrash)
     onScrollSpeedChanged: NoteStore.setSetting("scrollSpeed", scrollSpeed)
     onSmoothScrollChanged: NoteStore.setSetting("smoothScroll", smoothScroll)
+    onHistoryEnabledChanged: NoteStore.setSetting("historyEnabled", historyEnabled)
+    onHistoryIntervalChanged: NoteStore.setSetting("historyInterval", historyInterval)
+    onHistoryDaysChanged: NoteStore.setSetting("historyDays", historyDays)
 }

@@ -32,3 +32,5 @@ EmbedCard 1.0 EmbedCard.qml
 OptionChip 1.0 OptionChip.qml
 TextButton 1.0 TextButton.qml
 SearchPanel 1.0 SearchPanel.qml
+MovePicker 1.0 MovePicker.qml
+HistoryDialog 1.0 HistoryDialog.qml

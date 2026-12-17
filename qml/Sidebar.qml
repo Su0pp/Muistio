@@ -20,6 +20,73 @@ Item {
     signal requestCheatsheet()
     signal requestSettings()
     signal openMatch(string path, int start, int length)
+    signal requestMove(string path)
+
+    // -------------------------------------------------------- drag to move
+    property string dragPath: ""          // what's being dragged ("" when nothing)
+    property bool dragIsDir: false
+    property string dragName: ""
+    property point dragPos: Qt.point(0, 0) // in sidebar coordinates
+    property string dropTarget: ""        // folder it would go into
+    readonly property bool dropValid: dragPath !== "" && dropTarget !== ""
+        && dropTarget !== dragPath.substring(0, dragPath.lastIndexOf("/"))
+        && !(dragIsDir && (dropTarget === dragPath || dropTarget.startsWith(dragPath + "/")))
+
+    function parentOf(p) { return p.substring(0, p.lastIndexOf("/")) }
+    function startDrag(p, dir, name) {
+        dragPath = p
+        dragIsDir = dir
+        dragName = name
+        dropTarget = ""
+        list.forceActiveFocus() // for Escape
+    }
+    function updateDrag(sx, sy) {
+        dragPos = Qt.point(sx, sy)
+        const lp = list.mapFromItem(side, sx, sy)
+        if (lp.x < 0 || lp.x > list.width || lp.y < -8 || lp.y > list.height + 8) { dropTarget = ""; return }
+        const idx = list.indexAt(lp.x, lp.y + list.contentY)
+        const it = idx >= 0 ? list.itemAtIndex(idx) : null
+        const t = !it ? NoteStore.rootPath : (it.isDir ? it.path : parentOf(it.path))
+        if (t !== dropTarget) {
+            dropTarget = t
+            // hovering a closed folder for a moment opens it
+            expandTimer.folder = it && it.isDir && !it.expanded ? it.path : ""
+            if (expandTimer.folder !== "") expandTimer.restart(); else expandTimer.stop()
+        }
+    }
+    function endDrag(drop) {
+        // clear first: moving rebuilds the list, which destroys the dragged row
+        const p = dragPath, t = dropTarget, ok = drop && dropValid
+        dragPath = ""
+        dropTarget = ""
+        expandTimer.stop()
+        if (!ok) return
+        const moved = NoteStore.move(p, t)
+        if (moved !== "") selectedPath = moved
+    }
+    Timer {
+        id: expandTimer
+        property string folder: ""
+        interval: 650
+        onTriggered: if (folder !== "" && side.dragPath !== "" && side.dropTarget === folder) NoteStore.toggleExpanded(folder)
+    }
+    // scroll while dragging near the top or bottom of the list
+    Timer {
+        interval: 16
+        repeat: true
+        running: side.dragPath !== ""
+        onTriggered: {
+            const lp = list.mapFromItem(side, side.dragPos.x, side.dragPos.y)
+            const edge = 36
+            let dy = 0
+            if (lp.y < edge) dy = -Math.min(14, (edge - lp.y) / 2)
+            else if (lp.y > list.height - edge) dy = Math.min(14, (lp.y - list.height + edge) / 2)
+            if (dy === 0) return
+            const maxY = Math.max(0, list.contentHeight - list.height + list.originY)
+            list.contentY = Math.max(list.originY, Math.min(maxY, list.contentY + dy))
+            side.updateDrag(side.dragPos.x, side.dragPos.y)
+        }
+    }
     signal requestReplaceAll(string query, var options, string replacement, var paths, int matches, int notes)
 
     function showTag(tag) {
@@ -397,6 +464,7 @@ Item {
 
                 readonly property bool selected: side.selectedPath === path
                 readonly property bool renaming: side.renamingPath === path
+                readonly property bool dropHere: isDir && side.dropValid && side.dropTarget === path
 
                 width: ListView.view.width - 6
                 height: snippet !== "" ? 56 : 38
@@ -411,9 +479,13 @@ Item {
 
                 Rectangle {
                     anchors.fill: parent
-                    radius: ma.pressed ? Theme.radiusPressed : height / 2
-                    color: row.selected ? Theme.selection
-                         : ma.containsMouse ? Theme.surface : "transparent"
+                    radius: ma.pressed && side.dragPath === "" ? Theme.radiusPressed : height / 2
+                    color: row.dropHere ? Theme.selectionStrong
+                         : row.selected ? Theme.selection
+                         : ma.containsMouse && side.dragPath === "" ? Theme.surface : "transparent"
+                    border.width: row.dropHere ? 1.5 : 0
+                    border.color: Theme.blue
+                    opacity: side.dragPath === row.path ? 0.45 : 1
                     Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
                     Behavior on color { ColorAnimation { duration: Theme.fast } }
                 }
@@ -514,8 +586,23 @@ Item {
                     anchors.fill: parent
                     enabled: !row.renaming
                     hoverEnabled: true
+                    preventStealing: true
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                    property point pressPos
+                    onPressed: (mouse) => pressPos = Qt.point(mouse.x, mouse.y)
+                    onPositionChanged: (mouse) => {
+                        if (!(mouse.buttons & Qt.LeftButton) || NoteStore.filter !== "") return
+                        const sp = mapToItem(side, mouse.x, mouse.y)
+                        if (side.dragPath === "") {
+                            if (Math.abs(mouse.x - pressPos.x) + Math.abs(mouse.y - pressPos.y) < 10) return
+                            side.startDrag(row.path, row.isDir, row.name)
+                        }
+                        side.updateDrag(sp.x, sp.y)
+                    }
+                    onReleased: (mouse) => { if (side.dragPath !== "") side.endDrag(true) }
+                    onCanceled: side.endDrag(false)
                     onClicked: (mouse) => {
+                        if (side.dragPath !== "") return
                         if (!row.isDir && (mouse.button === Qt.MiddleButton
                                 || (mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier)))) {
                             side.selectedPath = row.path
@@ -533,6 +620,19 @@ Item {
 
                 Keys.onReturnPressed: activate()
                 Keys.onSpacePressed: activate()
+                Component.onDestruction: if (side.dragPath === path) side.endDrag(false)
+            }
+            Keys.onEscapePressed: (e) => { if (side.dragPath !== "") side.endDrag(false); else e.accepted = false }
+
+            // where a drop lands when it isn't over a folder: say so
+            Rectangle {
+                visible: side.dropValid && side.dropTarget === NoteStore.rootPath
+                anchors.fill: parent
+                color: "transparent"
+                radius: Theme.radiusL
+                border.width: 1.5
+                border.color: Theme.blue
+                opacity: 0.6
             }
         }
 
@@ -601,6 +701,7 @@ Item {
         }
         MAction { text: qsTr("Open in new tab"); iconName: "plus"; onTriggered: side.openNoteNewTab(noteMenu.targetPath) }
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: side.renamingPath = noteMenu.targetPath }
+        MAction { text: qsTr("Move to…"); iconName: "folderMove"; onTriggered: side.requestMove(noteMenu.targetPath) }
         MAction { text: qsTr("Show in file manager"); iconName: "external"; onTriggered: NoteStore.showInFileManager(noteMenu.targetPath) }
         MenuSeparator {
             contentItem: Rectangle { implicitHeight: 1; color: Theme.outline }
@@ -614,6 +715,7 @@ Item {
         MAction { text: qsTr("New note here"); iconName: "noteAdd"; onTriggered: side.requestNewNote(folderMenu.targetPath) }
         MAction { text: qsTr("New folder here"); iconName: "folderAdd"; onTriggered: side.requestNewFolder(folderMenu.targetPath) }
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: side.renamingPath = folderMenu.targetPath }
+        MAction { text: qsTr("Move to…"); iconName: "folderMove"; onTriggered: side.requestMove(folderMenu.targetPath) }
         MAction { text: qsTr("Show in file manager"); iconName: "external"; onTriggered: NoteStore.showInFileManager(folderMenu.targetPath) }
         MenuSeparator {
             contentItem: Rectangle { implicitHeight: 1; color: Theme.outline }
@@ -626,5 +728,42 @@ Item {
         MAction { text: qsTr("New note"); iconName: "noteAdd"; onTriggered: side.requestNewNote("") }
         MAction { text: qsTr("New folder"); iconName: "folderAdd"; onTriggered: side.requestNewFolder("") }
         MAction { text: qsTr("Open notes folder"); iconName: "external"; onTriggered: NoteStore.showInFileManager("") }
+    }
+
+    // the chip that follows the pointer while dragging
+    Rectangle {
+        visible: side.dragPath !== ""
+        z: 100
+        x: Math.min(side.width - width - 4, side.dragPos.x + 14)
+        y: side.dragPos.y - height / 2
+        width: ghostRow.implicitWidth + 24
+        height: 34
+        radius: 17
+        color: Theme.surfaceHi2
+        border.width: 1
+        border.color: side.dropValid ? Theme.blue : Theme.outline
+        Row {
+            id: ghostRow
+            anchors.centerIn: parent
+            spacing: 8
+            Icon { anchors.verticalCenter: parent.verticalCenter; name: side.dragIsDir ? "folder" : "note"; size: 16; color: Theme.blue }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: side.dragName
+                color: Theme.fg
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                width: Math.min(implicitWidth, 160)
+                elide: Text.ElideRight
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: side.dropValid
+                text: "→ " + (side.dropTarget === NoteStore.rootPath ? qsTr("Notes")
+                                                                     : side.dropTarget.substring(side.dropTarget.lastIndexOf("/") + 1))
+                color: Theme.blue
+                font.pixelSize: 12
+            }
+        }
     }
 }

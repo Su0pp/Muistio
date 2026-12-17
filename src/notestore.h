@@ -1,6 +1,9 @@
 #pragma once
 
+#include "notehistory.h"
+
 #include <QAbstractListModel>
+#include <QDir>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QHash>
@@ -48,6 +51,10 @@ public:
     Q_INVOKABLE QString createNote(const QString &where);
     Q_INVOKABLE QString createFolder(const QString &where);
     Q_INVOKABLE QString rename(const QString &path, const QString &newName);
+    // moves a note or folder into another folder ("" for the notes folder itself)
+    Q_INVOKABLE QString move(const QString &path, const QString &destFolder);
+    // every folder in the notes folder (the notes folder itself first)
+    Q_INVOKABLE QStringList allFolders() const;
     Q_INVOKABLE bool trash(const QString &path);
 
     Q_INVOKABLE void toggleExpanded(const QString &path);
@@ -95,6 +102,11 @@ public:
     Q_INVOKABLE QVariantMap replaceInNotes(const QString &query, const QVariantMap &options,
                                            const QString &replacement, const QStringList &paths = {});
     Q_INVOKABLE QVariantMap undoReplace();
+    NoteHistory *history() { return &m_history; }
+    // puts an older version back (the current text is kept in history first)
+    Q_INVOKABLE bool restoreVersion(const QString &path, const QString &id);
+    Q_INVOKABLE void copyText(const QString &text) const;
+    Q_INVOKABLE bool ensureDir(const QString &path) const { return QDir().mkpath(path); }
     Q_INVOKABLE bool canUndoReplace() const { return !m_replaceBackup.isEmpty(); }
     Q_INVOKABLE QVariantList recentNotes() const;
     Q_INVOKABLE void addRecent(const QString &path);
@@ -182,7 +194,8 @@ private:
     QString resolveRaw(const QString &raw, const QString &fromPath) const;
     void indexFile(const QString &path, qint64 mtime, const QString &text);
     QString snippetFor(const QString &text, const QString &needle) const;
-    int updateLinksAfterRename(const QString &oldPath, const QString &newPath);
+    int updateLinksForMoves(const QHash<QString, QString> &moves);
+    QString relocate(const QString &source, const QString &target, bool external);
 
     void rebuild();
     bool walk(const QString &dirPath, int depth, QVector<Node> &out) const;
@@ -214,4 +227,5 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_rebuildTimer;
     mutable QSettings m_settings;
+    NoteHistory m_history{&m_settings};
 };

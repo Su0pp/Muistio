@@ -43,6 +43,13 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 
 ### Organising
 - Folders in a sidebar tree, with pinned notes at the top.
+- **Drag notes and folders** onto another folder to move them, or use *Move to…* in the right-click
+  menu. Links to and from moved notes are updated: `[[Folder/Note]]` paths, relative Markdown links
+  and images, including the ones inside the moved notes. Renaming a folder updates links too.
+- **Note history** (Ctrl+Shift+H): earlier versions of each note, with what changed since and one
+  click to restore. A version is kept every few minutes while you edit, and always before bigger
+  changes (replacing across notes, link updates, restoring, edits made outside Muistio). History is
+  stored outside your notes folder, so it never clutters it.
 - **Tags**: inline `#tags`, nested tags like `#reading/fiction`, and `tags:` in front matter,
   with a Tags view listing every tag and how many notes use it.
 - **Outline** of the current note's headings; click to jump.
@@ -143,6 +150,7 @@ picks up the changes.
 | `~/Notes/Daily` | Daily notes, named `YYYY-MM-DD.md` (changeable) |
 | `~/Notes/Attachments` | Pasted and dropped files (changeable) |
 | `~/.config/Muistio/Muistio.conf` | Settings, open tabs, pins, folds |
+| `~/.local/share/Muistio/history` | Note history (plain `.md` copies, one folder per note) |
 
 ### Opening files
 
@@ -167,6 +175,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 | Ctrl+P | Command palette |
 | Ctrl+F / Ctrl+H | Find / replace in note |
 | Ctrl+Shift+F | Search all notes |
+| Ctrl+Shift+H | Note history |
 | Ctrl+E | Switch between editing and the reading view |
 | Ctrl+Shift+E | Split view |
 | Ctrl+G | Graph view |
@@ -188,8 +197,10 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
   scrolling, word count.
 - **Editing:** live preview or source mode, opening notes in the reading view, closing `[[` automatically,
   strict line breaks.
-- **Files:** notes folder, daily notes and attachments folders, where new notes go, updating links on
-  rename, asking before moving to the trash.
+- **Files:** notes folder, daily notes and attachments folders, where new notes go, updating links when
+  renaming or moving, asking before moving to the trash.
+- **History:** on or off, how often to keep a version (2 minutes to an hour), how long to keep them
+  (a week to forever; the newest 5 of each note are always kept).
 
 ### Markdown support
 

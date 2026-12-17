@@ -102,6 +102,7 @@ int main(int argc, char *argv[])
 
     NoteStore store;
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteStore", &store);
+    qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteHistory", store.history());
     qmlRegisterType<MarkdownHighlighter>("Muistio", 1, 0, "MarkdownHighlighter");
     MarkdownRenderer::setStore(&store);
     MarkdownHighlighter::setStore(&store);
