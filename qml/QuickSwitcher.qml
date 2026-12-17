@@ -93,6 +93,7 @@ Popup {
 
         ListView {
             id: list
+            WheelScroll { view: list; parent: list }
             width: parent.width
             height: Math.min(contentHeight, 380)
             clip: true

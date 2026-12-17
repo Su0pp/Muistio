@@ -3,6 +3,7 @@
 #include "colorscheme.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QPainter>
 #include <QPainterPath>
@@ -64,6 +65,17 @@ const int kTaskProperty = QTextFormat::UserProperty + 1; // 0 = open, 1 = done
 const int kHeadingProperty = QTextFormat::UserProperty + 2; // source heading ordinal
 const QChar kHeadOpen(0xE004), kHeadClose(0xE005);
 const QChar kLineBreak(0xE006); // line break inside a list item
+const QChar kQuoteSplit(0xE007); // keeps two quotes separated by a blank line apart
+const QChar kEmbedOpen(0xE008), kEmbedPath(0xE009); // embedded note: open line carries its path
+const QChar kEmbedClose(0xE00A);
+const QChar kTaskOpen(0xE00B), kTaskClose(0xE00C); // source ordinal of a task
+const int kTaskOrdinal = QTextFormat::UserProperty + 3;
+const int kEmbedFrame = QTextFormat::UserProperty + 4;
+
+bool isEmbedFrame(const QTextFrame *f)
+{
+    return f && f->format().boolProperty(kEmbedFrame);
+}
 
 // fold chevrons (right = folded, down = open), drawn at 3x
 QString chevronUrl(bool folded)
@@ -349,7 +361,7 @@ void MarkdownRenderer::setContentWidth(qreal w)
 
 // ---------------------------------------------------------------- preprocess
 
-QString MarkdownRenderer::transformInline(const QString &segment) const
+QString MarkdownRenderer::transformInline(const QString &segment, const QString &fromPath) const
 {
     static const QRegularExpression embedRe(QStringLiteral("!\\[\\[([^\\]|\\n]+?)(?:\\|([^\\]\\n]*))?\\]\\]"));
     static const QRegularExpression wikiRe(
@@ -361,10 +373,10 @@ QString MarkdownRenderer::transformInline(const QString &segment) const
     QString s = segment;
 
     // ![[image.png]] / ![[Note]]
-    s = replaceAll(s, embedRe, [this](const QRegularExpressionMatch &m) {
+    s = replaceAll(s, embedRe, [&fromPath](const QRegularExpressionMatch &m) {
         const QString name = m.captured(1).trimmed();
         if (isImageName(name)) {
-            const QString path = s_store ? s_store->findFile(name, m_notePath) : QString();
+            const QString path = s_store ? s_store->findFile(name, fromPath) : QString();
             if (path.isEmpty())
                 return QStringLiteral("*%1*").arg(tr("Missing image: %1").arg(name));
             return QStringLiteral("![%1](%2)")
@@ -389,11 +401,11 @@ QString MarkdownRenderer::transformInline(const QString &segment) const
     });
 
     // relative image paths -> absolute file URLs
-    s = replaceAll(s, imageRe, [this](const QRegularExpressionMatch &m) {
+    s = replaceAll(s, imageRe, [&fromPath](const QRegularExpressionMatch &m) {
         const QString dest = m.captured(2);
         if (QUrl(dest).scheme().size() > 1 || !s_store)
             return m.captured(0);
-        const QString path = s_store->resolveRelative(dest, m_notePath);
+        const QString path = s_store->resolveRelative(dest, fromPath);
         if (!QFileInfo(path).isFile())
             return m.captured(0);
         return QStringLiteral("![%1](%2)").arg(m.captured(1),
@@ -424,6 +436,89 @@ QString MarkdownRenderer::transformInline(const QString &segment) const
     return out;
 }
 
+// A line that is only ![[Note]] or ![[Note#Heading]] shows that note (or that
+// section of it) in place. Embedded notes don't embed further notes: those
+// stay links, which also stops a note from embedding itself in a loop.
+QStringList MarkdownRenderer::expandEmbeds(const QStringList &lines) const
+{
+    static const QRegularExpression lineRe(
+        QStringLiteral("^\\s*!\\[\\[([^\\]|#\\n]+)(#[^\\]|\\n]*)?(?:\\|[^\\]\\n]*)?\\]\\]\\s*$"));
+    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```+|~~~+)"));
+    static const QRegularExpression headingRe(QStringLiteral("^ {0,3}(#{1,6})\\s+(.*?)\\s*#*\\s*$"));
+    if (!s_store)
+        return lines;
+    QStringList out;
+    bool inFence = false;
+    for (const QString &line : lines) {
+        if (fenceRe.match(line).hasMatch())
+            inFence = !inFence;
+        const auto m = inFence ? QRegularExpressionMatch() : lineRe.match(line);
+        if (!m.hasMatch() || isImageName(m.captured(1).trimmed())) {
+            out << line;
+            continue;
+        }
+        const QString name = m.captured(1).trimmed();
+        const QString heading = m.captured(2).mid(1).trimmed();
+        const QString path = s_store->resolveWikiLink(name, m_notePath);
+        QFile f(path);
+        if (path.isEmpty() || path == m_notePath || !f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            out << line; // missing note: stays a (dimmed) link
+            continue;
+        }
+        QStringList body = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+        // drop front matter
+        if (!body.isEmpty() && body.first().trimmed() == QLatin1String("---"))
+            for (int j = 1; j < body.size(); ++j)
+                if (body[j].trimmed() == QLatin1String("---") || body[j].trimmed() == QLatin1String("...")) {
+                    body = body.mid(j + 1);
+                    break;
+                }
+        // just one section: from its heading to the next heading of the same or a higher level
+        if (!heading.isEmpty()) {
+            int from = -1, level = 0, to = body.size();
+            bool fence = false;
+            for (int j = 0; j < body.size(); ++j) {
+                if (fenceRe.match(body[j]).hasMatch()) {
+                    fence = !fence;
+                    continue;
+                }
+                const auto hm = fence ? QRegularExpressionMatch() : headingRe.match(body[j]);
+                if (!hm.hasMatch())
+                    continue;
+                if (from < 0 && hm.captured(2).compare(heading, Qt::CaseInsensitive) == 0) {
+                    from = j + 1; // the heading itself is in the card's title
+                    level = hm.captured(1).size();
+                } else if (from >= 0 && hm.captured(1).size() <= level) {
+                    to = j;
+                    break;
+                }
+            }
+            if (from < 0) {
+                out << line; // no such heading
+                continue;
+            }
+            body = body.mid(from, to - from);
+        }
+        while (!body.isEmpty() && body.first().trimmed().isEmpty())
+            body.removeFirst();
+        while (!body.isEmpty() && body.last().trimmed().isEmpty())
+            body.removeLast();
+
+        const QString title = heading.isEmpty() ? QFileInfo(path).completeBaseName()
+                                                : QFileInfo(path).completeBaseName() + QStringLiteral(" › ") + heading;
+        const QString target = heading.isEmpty() ? name : name + QLatin1Char('#') + heading;
+        out << kEmbedOpen + path + kEmbedPath
+                   + QStringLiteral("[%1](wiki:%2)").arg(escapeLinkText(title),
+                                                        QString::fromUtf8(QUrl::toPercentEncoding(target)));
+        out << QString();
+        if (body.isEmpty())
+            out << QStringLiteral("*%1*").arg(tr("Empty note"));
+        out << body;
+        out << QString(kEmbedClose);
+    }
+    return out;
+}
+
 QString MarkdownRenderer::preprocess(const QString &md)
 {
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```+|~~~+)"));
@@ -446,11 +541,27 @@ QString MarkdownRenderer::preprocess(const QString &md)
                     start = j + 1;
                     break;
                 }
+        // tasks are numbered like NoteStore::taskCharPos numbers them, so a
+        // click maps to the right line even with folds and embeds around
+        static const QRegularExpression taskRe(
+            QStringLiteral("^(\\s*(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+\\[(?: |x|X)\\])(?=\\s|$)"));
+        int taskOrdinal = 0;
+        for (int i = 0; i < start; ++i)
+            if (taskRe.match(lines[i]).hasMatch())
+                ++taskOrdinal;
         QStringList kept = lines.mid(0, start);
         bool inFence = false;
         int foldLevel = 0; // >0 while skipping content under a folded heading
         for (int i = start; i < lines.size(); ++i) {
-            const QString &line = lines[i];
+            QString line = lines[i];
+            if (!fenceRe.match(line).hasMatch() && !inFence) {
+                if (const auto tm = taskRe.match(line); tm.hasMatch()) {
+                    const int n = taskOrdinal++;
+                    if (foldLevel == 0)
+                        line = tm.captured(1) + QLatin1Char(' ') + kTaskOpen + QString::number(n) + kTaskClose
+                               + line.mid(tm.capturedEnd()).trimmed().prepend(QLatin1Char(' '));
+                }
+            }
             int level = 0;
             QString text;
             bool setext = false;
@@ -502,6 +613,8 @@ QString MarkdownRenderer::preprocess(const QString &md)
         lines = kept;
     }
 
+    lines = expandEmbeds(lines);
+
     // YAML front matter -> shown as a yaml code block
     if (!lines.isEmpty() && lines.first().trimmed() == QLatin1String("---")) {
         for (int i = 1; i < lines.size(); ++i) {
@@ -518,9 +631,29 @@ QString MarkdownRenderer::preprocess(const QString &md)
     out.reserve(lines.size());
     bool inFence = false;
     bool inList = false;
+    bool lastWasQuote = false;
+    bool blankSince = false;
     QChar fenceChar;
+    QString fromPath = m_notePath; // links in an embedded note are relative to it
     for (int li = 0; li < lines.size(); ++li) {
-        const QString &line = lines[li];
+        QString line = lines[li];
+        if (line.startsWith(kEmbedOpen)) {
+            const int sep = line.indexOf(kEmbedPath);
+            fromPath = line.mid(1, sep - 1);
+            out << QString() << kEmbedOpen + line.mid(sep + 1) << QString();
+            inList = false;
+            continue;
+        }
+        if (line == QString(kEmbedClose)) {
+            if (inFence) {
+                out << QString(fenceChar).repeated(3); // unclosed fence in the embedded note
+                inFence = false;
+            }
+            fromPath = m_notePath;
+            out << QString() << line << QString();
+            inList = false;
+            continue;
+        }
         const auto fm = fenceRe.match(line);
         if (fm.hasMatch()) {
             const QChar c = fm.captured(1).at(0);
@@ -537,11 +670,29 @@ QString MarkdownRenderer::preprocess(const QString &md)
             out << line;
             continue;
         }
+        // two quotes with a blank line between them stay two quotes (Qt would merge them)
+        const bool isQuote = line.trimmed().startsWith(QLatin1Char('>'));
+        if (line.trimmed().isEmpty()) {
+            blankSince = true;
+        } else {
+            if (isQuote && lastWasQuote && blankSince)
+                out << QString(kQuoteSplit) << QString();
+            lastWasQuote = isQuote;
+            blankSince = false;
+        }
+
         // transform only outside inline code spans
         QString result;
         // Obsidian-style: a single newline is a line break (trailing "  ").
         // Inside a list item Qt's importer would turn that into a new list entry
         // (with its own bullet/checkbox), so use an inline <br> there instead.
+        // A line starting at the left edge right after a list starts a new paragraph
+        // (standard Markdown would fold it into the last item: "lazy continuation").
+        // Indent it to keep it inside the item.
+        if (inList && !line.trimmed().isEmpty() && !listItemRe.match(line).hasMatch() && !line.at(0).isSpace()) {
+            out << QString();
+            inList = false;
+        }
         if (listItemRe.match(line).hasMatch())
             inList = true;
         else if (line.trimmed().isEmpty())
@@ -550,15 +701,15 @@ QString MarkdownRenderer::preprocess(const QString &md)
                                && !line.endsWith(QLatin1Char('\\'));
         const QString next = li + 1 < lines.size() ? lines[li + 1] : QString();
         const bool breakInList = inList && !next.trimmed().isEmpty() && !listItemRe.match(next).hasMatch()
-                                 && !next.trimmed().startsWith(QLatin1Char('#'));
+                                 && next.at(0).isSpace() && !next.trimmed().startsWith(QLatin1Char('#'));
         int last = 0;
         for (auto it = codeSpanRe.globalMatch(line); it.hasNext();) {
             const auto m = it.next();
-            result += transformInline(line.mid(last, m.capturedStart() - last));
+            result += transformInline(line.mid(last, m.capturedStart() - last), fromPath);
             result += m.captured(0);
             last = m.capturedEnd();
         }
-        result += transformInline(line.mid(last));
+        result += transformInline(line.mid(last), fromPath);
         if (hardBreak)
             result += breakInList ? QString(kLineBreak) : QStringLiteral("  ");
         out << result;
@@ -616,6 +767,47 @@ void MarkdownRenderer::style(QTextDocument *doc) const
     QTextCursor cur(doc);
     cur.beginEditBlock();
 
+    // embedded notes: everything between the open and close markers goes in a
+    // frame; the view draws the card behind it (see embedRanges)
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (!b.text().startsWith(kEmbedOpen))
+            continue;
+        QTextBlock last = b, close = b.next();
+        while (close.isValid() && close.text() != QString(kEmbedClose)) {
+            last = close;
+            close = close.next();
+        }
+        QTextCursor m(doc);
+        m.setPosition(b.position());
+        m.deleteChar(); // the open marker
+        QTextCharFormat title;
+        title.setFontWeight(QFont::DemiBold);
+        title.setProperty(QTextFormat::FontPixelSize, qMax(11, int(m_baseSize * 0.85)));
+        m.setPosition(b.position());
+        m.setPosition(b.position() + b.length() - 1, QTextCursor::KeepAnchor);
+        m.mergeCharFormat(title);
+        QTextBlockFormat tb = b.blockFormat();
+        tb.setBottomMargin(6);
+        m.setBlockFormat(tb);
+        if (close.isValid()) {
+            QTextCursor c(close);
+            c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            c.removeSelectedText(); // leaves an empty line, collapsed below
+        }
+        QTextFrameFormat ff;
+        ff.setProperty(kEmbedFrame, true);
+        ff.setPadding(14);
+        ff.setTopMargin(8);
+        ff.setBottomMargin(16);
+        ff.setLeftMargin(0);
+        ff.setBorder(0);
+        QTextCursor fc(doc);
+        fc.setPosition(b.position());
+        fc.setPosition(last.position() + last.length() - 1, QTextCursor::KeepAnchor);
+        QTextFrame *frame = fc.insertFrame(ff);
+        b = frame->lastCursorPosition().block();
+    }
+
     bool prevCode = false;
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
         QTextBlockFormat bf = b.blockFormat();
@@ -665,10 +857,19 @@ void MarkdownRenderer::style(QTextDocument *doc) const
                 bf.setTopMargin(2);
                 bf.setBottomMargin(2);
             }
-            if (bf.marker() == QTextBlockFormat::MarkerType::Checked) {
+            // Qt's importer can leave a stale task marker on the paragraph after a
+            // list; only real list items are tasks.
+            if (!b.textList() && bf.marker() != QTextBlockFormat::MarkerType::NoMarker)
+                bf.setMarker(QTextBlockFormat::MarkerType::NoMarker);
+            if (b.textList() && bf.marker() == QTextBlockFormat::MarkerType::Checked) {
+                // strike through the task's own line only, not lines continuing the item
+                const int br = b.text().indexOf(kLineBreak);
+                QTextCursor sc(doc);
+                sc.setPosition(start);
+                sc.setPosition(start + (br >= 0 ? br : len), QTextCursor::KeepAnchor);
                 QTextCharFormat cf = colored(muted);
                 cf.setFontStrikeOut(true);
-                bc.mergeCharFormat(cf);
+                sc.mergeCharFormat(cf);
             }
             if (!b.textList())
                 bf.setBottomMargin(10);
@@ -693,7 +894,24 @@ void MarkdownRenderer::style(QTextDocument *doc) const
                 const QString file = url.isLocalFile() ? url.toLocalFile() : img.name();
                 QSize sz = QImageReader(file).size();
                 if (sz.isValid()) {
-                    const qreal maxW = qMax<qreal>(100, m_width);
+                    qreal maxW = qMax<qreal>(100, m_width);
+                    // in a table, each column gets an equal share of the width
+                    // (minus cell padding and borders); several images in one
+                    // cell share that cell
+                    if (auto *t = qobject_cast<QTextTable *>(doc->frameAt(f.position()))) {
+                        const int cols = qMax(1, t->columns());
+                        qreal cellW = (m_width - 2) / cols - 2 * 8 - 1;
+                        int imagesInCell = 0;
+                        const QTextTableCell cell = t->cellAt(f.position());
+                        for (QTextBlock cb = doc->findBlock(cell.firstPosition());
+                             cb.isValid() && cb.position() <= cell.lastPosition(); cb = cb.next())
+                            for (auto ci = cb.begin(); !ci.atEnd(); ++ci)
+                                if (ci.fragment().charFormat().isImageFormat())
+                                    imagesInCell += ci.fragment().length();
+                        if (imagesInCell > 1)
+                            cellW = cellW / imagesInCell - 4;
+                        maxW = qMax<qreal>(24, cellW);
+                    }
                     if (sz.width() > maxW)
                         sz = QSize(int(maxW), int(sz.height() * maxW / sz.width()));
                     img.setWidth(sz.width());
@@ -796,7 +1014,7 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         const bool code = isCodeBlock(b);
         if (!code && !isQuote(b))
             continue;
-        if (b.document()->frameAt(b.position()) != doc->rootFrame())
+        if (QTextFrame *in = doc->frameAt(b.position()); in != doc->rootFrame() && !isEmbedFrame(in))
             continue; // inside a table
         const int end = b.position() + b.length() - 1;
         if (!runs.isEmpty() && runs.last().code == code && runs.last().end + 1 == b.position())
@@ -807,11 +1025,13 @@ void MarkdownRenderer::style(QTextDocument *doc) const
     for (int i = runs.size() - 1; i >= 0; --i) {
         const Run &r = runs.at(i);
         QTextFrameFormat ff;
-        ff.setBackground(r.code ? codeBg : quoteBg);
-        ff.setPadding(r.code ? 10 : 8);
-        ff.setLeftMargin(0);
+        // quotes: no box, just indented; the purple bar is drawn by the view (see quoteRanges)
+        if (r.code)
+            ff.setBackground(codeBg);
+        ff.setPadding(r.code ? 10 : 2);
+        ff.setLeftMargin(r.code ? 0 : 18);
         ff.setRightMargin(0);
-        ff.setTopMargin(r.code ? 8 : 4);
+        ff.setTopMargin(r.code ? 8 : 6);
         ff.setBottomMargin(r.code ? 14 : 12);
         ff.setBorder(0);
         QTextCursor fc(doc);
@@ -820,6 +1040,9 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         QTextFrame *frame = fc.insertFrame(ff);
         frame->setProperty("muistioCode", r.code);
     }
+    // the quote separators have done their job; their empty lines collapse below
+    for (QTextCursor c = doc->find(QString(kQuoteSplit)); !c.isNull(); c = doc->find(QString(kQuoteSplit), c))
+        c.removeSelectedText();
 
     // final pass: spacing inside frames/tables, collapse leftover empty paragraphs
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
@@ -829,8 +1052,10 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         if (qobject_cast<QTextTable *>(frame)) {
             bf.setTopMargin(0);
             bf.setBottomMargin(0);
-            bf.setLineHeight(120, QTextBlockFormat::ProportionalHeight);
-        } else if (frame != doc->rootFrame()) {
+            // image lines exactly as tall as the image, text lines a little airier
+            const bool image = b.text().contains(QChar::ObjectReplacementCharacter);
+            bf.setLineHeight(image ? 100 : 120, QTextBlockFormat::ProportionalHeight);
+        } else if (frame != doc->rootFrame() && !isEmbedFrame(frame)) {
             const bool code = frame->property("muistioCode").toBool();
             bf.setTopMargin(0);
             bf.setBottomMargin(0);
@@ -856,7 +1081,7 @@ void MarkdownRenderer::style(QTextDocument *doc) const
     // drawn checkbox image at the start of the line instead
     QVector<QTextBlock> tasks;
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
-        if (b.blockFormat().marker() != QTextBlockFormat::MarkerType::NoMarker)
+        if (b.textList() && b.blockFormat().marker() != QTextBlockFormat::MarkerType::NoMarker)
             tasks << b;
     for (int i = tasks.size() - 1; i >= 0; --i) {
         QTextBlock b = tasks.at(i);
@@ -871,6 +1096,20 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         bf.setMarker(QTextBlockFormat::MarkerType::NoMarker);
         bf.setIndent(indent);
         bf.setProperty(kTaskProperty, checked ? 1 : 0);
+        // the source ordinal from preprocess; embedded notes' tasks have none
+        // and can't be ticked from here
+        const QString bt = b.text();
+        const int oa = bt.indexOf(kTaskOpen), oz = bt.indexOf(kTaskClose);
+        if (oa >= 0 && oz > oa) {
+            bf.setProperty(kTaskOrdinal, bt.mid(oa + 1, oz - oa - 1).toInt());
+            QTextCursor rc(doc);
+            rc.setPosition(b.position() + oa);
+            int end = b.position() + oz + 1;
+            if (oz + 1 < bt.size() && bt.at(oz + 1) == QLatin1Char(' '))
+                ++end;
+            rc.setPosition(end, QTextCursor::KeepAnchor);
+            rc.removeSelectedText();
+        }
         QTextCursor c(b);
         c.setBlockFormat(bf);
 
@@ -921,7 +1160,45 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         bc.setBlockFormat(bf);
     }
 
+    // embed titles: quiet, but still a link to the note
+    std::function<void(QTextFrame *)> titles = [&](QTextFrame *parent) {
+        for (QTextFrame *f : parent->childFrames()) {
+            if (!isEmbedFrame(f))
+                continue;
+            const QTextBlock tb = doc->findBlock(f->firstPosition());
+            QTextCursor c(doc);
+            c.setPosition(tb.position());
+            c.setPosition(tb.position() + tb.length() - 1, QTextCursor::KeepAnchor);
+            QTextCharFormat tf;
+            tf.setForeground(fgDim);
+            tf.setFontUnderline(false);
+            c.mergeCharFormat(tf);
+        }
+    };
+    titles(doc->rootFrame());
+
     cur.endEditBlock();
+
+    // where the quotes ended up, for the view to draw their bars
+    m_quoteRanges.clear();
+    m_embedRanges.clear();
+    std::function<void(QTextFrame *)> collect = [&](QTextFrame *parent) {
+        for (QTextFrame *f : parent->childFrames()) {
+            if (isEmbedFrame(f)) {
+                m_embedRanges << QVariantMap{{"start", f->firstPosition()}, {"end", f->lastPosition()}};
+                collect(f);
+            } else if (!qobject_cast<QTextTable *>(f) && f->property("muistioCode").isValid()
+                       && !f->property("muistioCode").toBool()) {
+                m_quoteRanges << QVariantMap{{"start", f->firstPosition()}, {"end", f->lastPosition()}};
+            }
+        }
+    };
+    collect(doc->rootFrame());
+}
+
+QVariantList MarkdownRenderer::quoteRanges() const
+{
+    return m_quoteRanges;
 }
 
 void MarkdownRenderer::render()
@@ -943,13 +1220,9 @@ int MarkdownRenderer::taskIndexAt(int pos) const
         return -1;
     QTextDocument *doc = m_quickDoc->textDocument();
     const QTextBlock target = doc->findBlock(pos);
-    if (!target.isValid() || !target.blockFormat().hasProperty(kTaskProperty))
+    if (!target.isValid() || !target.blockFormat().hasProperty(kTaskOrdinal))
         return -1;
-    int n = 0;
-    for (QTextBlock b = doc->begin(); b.isValid() && b != target; b = b.next())
-        if (b.blockFormat().hasProperty(kTaskProperty))
-            ++n;
-    return n;
+    return target.blockFormat().intProperty(kTaskOrdinal);
 }
 
 QVariantList MarkdownRenderer::headingPositions() const

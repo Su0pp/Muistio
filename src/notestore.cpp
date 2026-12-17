@@ -1,4 +1,5 @@
 #include "notestore.h"
+#include "search.h"
 
 #include <QCollator>
 #include <QDate>
@@ -153,10 +154,8 @@ bool NoteStore::walk(const QString &dirPath, int depth, QVector<Node> &out) cons
     });
 
     const bool filtering = !m_filter.isEmpty();
-    const bool tagFilter = m_filter.startsWith(QLatin1String("tag:"), Qt::CaseInsensitive);
-    QString tagQuery = tagFilter ? m_filter.mid(4).trimmed().toLower() : QString();
-    if (tagQuery.startsWith(QLatin1Char('#')))
-        tagQuery.remove(0, 1);
+    // same syntax as the search panel: text plus tag: / path: / file: filters
+    const Search::Query fq = Search::parse(m_filter, Search::Options());
     bool any = false;
 
     for (const QFileInfo &d : dirs) {
@@ -173,7 +172,7 @@ bool NoteStore::walk(const QString &dirPath, int depth, QVector<Node> &out) cons
         if (n.expanded)
             sub = walk(n.path, depth + 1, out);
         if (filtering) {
-            const bool selfMatch = !tagFilter && n.name.contains(m_filter, Qt::CaseInsensitive);
+            const bool selfMatch = !fq.hasFilters() && fq.hasText() && n.name.contains(fq.text, Qt::CaseInsensitive);
             if (!sub && !selfMatch)
                 out.resize(pos);
             else
@@ -187,24 +186,16 @@ bool NoteStore::walk(const QString &dirPath, int depth, QVector<Node> &out) cons
         const QString name = f.completeBaseName();
         Node n;
         n.path = f.absoluteFilePath();
-        if (tagFilter) {
+        if (filtering) {
             const auto it = m_notes.constFind(n.path);
-            bool has = false;
-            if (it != m_notes.constEnd())
-                for (const QString &t : it->tags) {
-                    const QString l = t.toLower();
-                    if (l == tagQuery || l.startsWith(tagQuery + QLatin1Char('/'))) {
-                        has = true;
-                        break;
-                    }
-                }
-            if (!has)
+            const QStringList tags = it != m_notes.constEnd() ? it->tags : QStringList();
+            if (!Search::passesFilters(fq, name, relativeFolder(n.path), tags))
                 continue;
-        } else if (filtering && !name.contains(m_filter, Qt::CaseInsensitive)) {
-            const auto it = m_notes.constFind(n.path);
-            if (it == m_notes.constEnd() || !it->text.contains(m_filter, Qt::CaseInsensitive))
-                continue;
-            n.snippet = snippetFor(it->text, m_filter);
+            if (fq.hasText() && !name.contains(fq.text, Qt::CaseInsensitive)) {
+                if (it == m_notes.constEnd() || !it->text.contains(fq.text, Qt::CaseInsensitive))
+                    continue;
+                n.snippet = snippetFor(it->text, fq.text);
+            }
         }
         n.name = name;
         n.depth = depth;
@@ -369,7 +360,7 @@ QString NoteStore::readNote(const QString &path)
 
 bool NoteStore::writeNote(const QString &path, const QString &text)
 {
-    if (!insideRoot(path))
+    if (!insideRoot(path) && !isExternal(path))
         return false;
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly)) {
@@ -466,7 +457,8 @@ QString NoteStore::rename(const QString &path, const QString &newName)
 {
     QString name = newName.trimmed();
     const QFileInfo fi(path);
-    if (!fi.exists() || !insideRoot(path) || path == m_root)
+    const bool external = isExternal(path);
+    if (!fi.exists() || (!insideRoot(path) && !external) || path == m_root)
         return {};
     if (name.isEmpty()) {
         emit errorOccurred(tr("The name can't be empty"));
@@ -500,7 +492,7 @@ QString NoteStore::rename(const QString &path, const QString &newName)
     emit aboutToModifyFiles(); // lets the editor flush unsaved text first
     // rewrite [[links]] while the index still knows the old name
     const bool updateLinks = m_settings.value(QStringLiteral("updateLinks"), true).toBool();
-    const int updated = (fi.isDir() || !updateLinks) ? 0 : updateLinksAfterRename(source, target);
+    const int updated = (fi.isDir() || !updateLinks || external) ? 0 : updateLinksAfterRename(source, target);
     const bool ok = fi.isDir() ? QDir().rename(source, target) : QFile::rename(source, target);
     if (!ok) {
         emit errorOccurred(tr("Couldn't rename “%1”").arg(fi.fileName()));
@@ -524,6 +516,10 @@ QString NoteStore::rename(const QString &path, const QString &newName)
 
     if (m_lastKnown.contains(source))
         m_lastKnown.insert(target, m_lastKnown.take(source));
+    if (external) {
+        m_external.remove(source);
+        m_external.insert(target);
+    }
     movePinned(source, target);
     if (m_openNote == source)
         setOpenNote(target);
@@ -586,6 +582,56 @@ QString NoteStore::relativeFolder(const QString &path) const
     if (!insideRoot(dir) || dir == m_root)
         return {};
     return dir.mid(m_root.size() + 1);
+}
+
+QString NoteStore::openExternal(const QString &path)
+{
+    if (path.isEmpty())
+        return {};
+    const QFileInfo fi(path);
+    const QString p = QDir::cleanPath(fi.absoluteFilePath());
+    if (!fi.exists()) {
+        emit errorOccurred(tr("“%1” doesn't exist").arg(fi.fileName()));
+        return {};
+    }
+    if (!fi.isFile()) {
+        emit errorOccurred(tr("“%1” isn't a file").arg(fi.fileName()));
+        return {};
+    }
+    if (!insideRoot(p))
+        m_external.insert(p);
+    return p;
+}
+
+bool NoteStore::isExternal(const QString &path) const
+{
+    return m_external.contains(QDir::cleanPath(path));
+}
+
+QString NoteStore::folderLabel(const QString &path) const
+{
+    QString dir = QFileInfo(path).absolutePath();
+    const QString home = QDir::homePath();
+    if (dir == home)
+        return QStringLiteral("~");
+    if (dir.startsWith(home + QLatin1Char('/')))
+        dir = QStringLiteral("~") + dir.mid(home.size());
+    return dir;
+}
+
+QStringList NoteStore::takePendingOpens()
+{
+    QStringList out;
+    out.swap(m_pendingOpens);
+    return out;
+}
+
+void NoteStore::requestOpen(const QStringList &paths, bool pending)
+{
+    if (pending)
+        m_pendingOpens << paths;
+    else
+        emit openRequested(paths);
 }
 
 void NoteStore::showInFileManager(const QString &path)
@@ -983,6 +1029,176 @@ QVariantList NoteStore::unlinkedMentions(const QString &path) const
             break;
     }
     return out;
+}
+
+namespace {
+
+// A line of context around a match, split for highlighting in the view.
+QVariantMap contextFor(const QString &text, const Search::Match &m)
+{
+    const int ls = text.lastIndexOf(QLatin1Char('\n'), m.start - 1) + 1;
+    int le = text.indexOf(QLatin1Char('\n'), m.start);
+    if (le < 0)
+        le = text.size();
+    // a match running over line ends shows its first line only
+    const int hitEnd = qMin(m.start + m.length, le);
+    QString pre = text.mid(ls, m.start - ls);
+    QString hit = text.mid(m.start, hitEnd - m.start);
+    QString post = text.mid(hitEnd, le - hitEnd);
+    // trim leading indentation, keep the context short
+    int lead = 0;
+    while (lead < pre.size() && pre.at(lead).isSpace())
+        ++lead;
+    pre = pre.mid(lead);
+    if (pre.size() > 48)
+        pre = QStringLiteral("…") + pre.right(46);
+    if (post.size() > 90)
+        post = post.left(88) + QStringLiteral("…");
+    if (hit.size() > 120)
+        hit = hit.left(118) + QStringLiteral("…");
+    return {{"pre", pre}, {"hit", hit}, {"post", post}};
+}
+
+} // namespace
+
+QVariantMap NoteStore::searchAll(const QString &query, const QVariantMap &options, const QVariant &replace) const
+{
+    const Search::Options opts = Search::Options::fromMap(options);
+    const Search::Query q = Search::parse(query, opts);
+    QVariantMap result;
+    if (!q.error.isEmpty()) {
+        result.insert(QStringLiteral("error"), q.error);
+        return result;
+    }
+    if (q.isEmpty())
+        return result;
+    const bool replacing = replace.isValid() && !replace.isNull();
+    const QString rep = replace.toString();
+
+    struct NoteHits { const NoteInfo *n; QVector<Search::Match> hits; };
+    QVector<NoteHits> found;
+    int total = 0;
+    const int maxTotal = 5000;
+    for (const NoteInfo &n : m_notes) {
+        if (!Search::passesFilters(q, n.name, relativeFolder(n.path), n.tags))
+            continue;
+        NoteHits nh{&n, {}};
+        if (q.hasText()) {
+            nh.hits = Search::findAll(n.text, q, replacing ? &rep : nullptr, maxTotal - total + 1);
+            if (nh.hits.isEmpty())
+                continue;
+        }
+        total += nh.hits.size();
+        found << nh;
+        if (total > maxTotal)
+            break;
+    }
+    // most matches first, then by name
+    std::sort(found.begin(), found.end(), [](const NoteHits &a, const NoteHits &b) {
+        if (a.hits.size() != b.hits.size())
+            return a.hits.size() > b.hits.size();
+        return a.n->name.compare(b.n->name, Qt::CaseInsensitive) < 0;
+    });
+
+    QVariantList notes;
+    for (const NoteHits &nh : std::as_const(found)) {
+        QVariantList matches;
+        int line = 1, scanned = 0;
+        for (const Search::Match &m : nh.hits) {
+            line += int(QStringView(nh.n->text).mid(scanned, m.start - scanned).count(QLatin1Char('\n')));
+            scanned = m.start;
+            if (matches.size() >= 200)
+                break; // the count still says how many there are
+            QVariantMap mm = contextFor(nh.n->text, m);
+            mm.insert(QStringLiteral("start"), m.start);
+            mm.insert(QStringLiteral("length"), m.length);
+            mm.insert(QStringLiteral("line"), line);
+            if (replacing)
+                mm.insert(QStringLiteral("replacement"), m.replacement);
+            matches << mm;
+        }
+        notes << QVariantMap{{"path", nh.n->path}, {"name", nh.n->name}, {"folder", relativeFolder(nh.n->path)},
+                             {"count", nh.hits.size()}, {"matches", matches}};
+    }
+    result.insert(QStringLiteral("notes"), notes);
+    result.insert(QStringLiteral("total"), qMin(total, maxTotal));
+    result.insert(QStringLiteral("truncated"), total > maxTotal);
+    result.insert(QStringLiteral("hasText"), q.hasText());
+    return result;
+}
+
+QVariantMap NoteStore::matchText(const QString &text, const QString &query, const QVariantMap &options,
+                                 const QVariant &replace) const
+{
+    const Search::Query q = Search::parse(query, Search::Options::fromMap(options), false);
+    if (!q.error.isEmpty())
+        return {{"error", q.error}, {"hits", QVariantList()}};
+    const bool replacing = replace.isValid() && !replace.isNull();
+    const QString rep = replace.toString();
+    QVariantList hits;
+    for (const Search::Match &m : Search::findAll(text, q, replacing ? &rep : nullptr, 20000))
+        hits << QVariantMap{{"start", m.start}, {"length", m.length}, {"replacement", m.replacement}};
+    return {{"hits", hits}};
+}
+
+QVariantMap NoteStore::replaceInNotes(const QString &query, const QVariantMap &options,
+                                      const QString &replacement, const QStringList &paths)
+{
+    const Search::Query q = Search::parse(query, Search::Options::fromMap(options));
+    if (!q.error.isEmpty() || !q.hasText())
+        return {{"error", q.error.isEmpty() ? tr("Nothing to replace") : q.error}};
+    emit aboutToModifyFiles(); // lets the editor save first
+    QHash<QString, ReplaceBackup> backup;
+    int notes = 0, replaced = 0;
+    QStringList changed;
+    const auto snapshot = m_notes; // writeNote updates m_notes as it goes
+    for (const NoteInfo &n : snapshot) {
+        if (!paths.isEmpty() && !paths.contains(n.path))
+            continue;
+        if (!Search::passesFilters(q, n.name, relativeFolder(n.path), n.tags))
+            continue;
+        const QVector<Search::Match> hits = Search::findAll(n.text, q, &replacement);
+        if (hits.isEmpty())
+            continue;
+        const QString after = Search::applyReplacements(n.text, hits);
+        if (after == n.text)
+            continue;
+        if (!writeNote(n.path, after))
+            continue;
+        backup.insert(n.path, {n.text, after});
+        changed << n.path;
+        ++notes;
+        replaced += hits.size();
+    }
+    if (!backup.isEmpty())
+        m_replaceBackup = backup;
+    for (const QString &p : std::as_const(changed))
+        emit noteChangedOnDisk(p);
+    return {{"notes", notes}, {"replaced", replaced}};
+}
+
+QVariantMap NoteStore::undoReplace()
+{
+    emit aboutToModifyFiles();
+    int restored = 0, skipped = 0;
+    QStringList changed;
+    for (auto it = m_replaceBackup.cbegin(); it != m_replaceBackup.cend(); ++it) {
+        bool ok = false;
+        const QString now = readFile(it.key(), &ok);
+        // edited since the replace: leave it rather than lose those edits
+        if (!ok || now != it->after) {
+            ++skipped;
+            continue;
+        }
+        if (writeNote(it.key(), it->before)) {
+            ++restored;
+            changed << it.key();
+        }
+    }
+    m_replaceBackup.clear();
+    for (const QString &p : std::as_const(changed))
+        emit noteChangedOnDisk(p);
+    return {{"restored", restored}, {"skipped", skipped}};
 }
 
 QVariantList NoteStore::searchNotes(const QString &query, int limit) const

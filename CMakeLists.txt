@@ -1,15 +1,21 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.7.0 LANGUAGES CXX)
+project(muistio VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2)
+# Qt's private text API (optional): lets folded sections collapse their blank
+# lines too. Qt 6.10+ ships it as its own package.
+if(NOT TARGET Qt6::GuiPrivate)
+    find_package(Qt6 QUIET COMPONENTS GuiPrivate)
+endif()
 
 qt_add_executable(muistio
     src/main.cpp
     src/notestore.h src/notestore.cpp
+    src/search.h src/search.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp
     src/colorscheme.h src/colorscheme.cpp
@@ -20,6 +26,11 @@ qt_add_resources(muistio "muistio_qml"
     FILES
         qml/qmldir
         qml/Main.qml
+        qml/WheelScroll.qml
+        qml/EmbedCard.qml
+        qml/OptionChip.qml
+        qml/TextButton.qml
+        qml/SearchPanel.qml
         qml/Theme.qml
         qml/Icon.qml
         qml/IconButton.qml
@@ -54,9 +65,27 @@ qt_add_resources(muistio "muistio_qml"
 target_compile_definitions(muistio PRIVATE PROJECT_VERSION_STR="${PROJECT_VERSION}")
 
 target_link_libraries(muistio PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+    Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+
+if(TARGET Qt6::GuiPrivate)
+    target_link_libraries(muistio PRIVATE Qt6::GuiPrivate)
+    target_compile_definitions(muistio PRIVATE MUISTIO_HAVE_GUI_PRIVATE)
+else()
+    message(STATUS "Qt private headers not found: folded sections will keep their blank lines")
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS muistio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES data/muistio.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES data/muistio.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+
+# Refresh the desktop database so file managers list Muistio under "Open with"
+# for Markdown files. Skipped when packaging (DESTDIR set); packages do it in a hook.
+install(CODE [[
+    if(NOT DEFINED ENV{DESTDIR} OR "$ENV{DESTDIR}" STREQUAL "")
+        find_program(UPDATE_DESKTOP_DB update-desktop-database)
+        if(UPDATE_DESKTOP_DB)
+            execute_process(COMMAND ${UPDATE_DESKTOP_DB} -q "${CMAKE_INSTALL_PREFIX}/share/applications")
+        endif()
+    endif()
+]])

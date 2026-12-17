@@ -148,6 +148,8 @@ Item {
     }
 
     Flickable {
+        id: linksFlick
+        WheelScroll { view: linksFlick; parent: linksFlick }
         anchors.top: panel.embedded ? parent.top : header.bottom
         anchors.left: parent.left
         anchors.right: parent.right

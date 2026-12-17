@@ -8,7 +8,7 @@ Item {
 
     property string selectedPath: ""
     property string renamingPath: ""
-    property string view: "files"   // "files" | "tags"
+    property string view: "files"   // "files" | "tags" | "search"
     property var tags: []
 
     signal openNote(string path)
@@ -19,13 +19,28 @@ Item {
     signal openNoteNewTab(string path)
     signal requestCheatsheet()
     signal requestSettings()
+    signal openMatch(string path, int start, int length)
+    signal requestReplaceAll(string query, var options, string replacement, var paths, int matches, int notes)
 
     function showTag(tag) {
         view = "files"
         search.text = "tag:" + tag
     }
     function refreshTags() { if (view === "tags") tags = NoteStore.allTags() }
-    onViewChanged: refreshTags()
+    onViewChanged: {
+        refreshTags()
+        // one field: it filters the file tree, or searches inside notes
+        if (view === "search") {
+            NoteStore.filter = ""
+            searchPanel.query = search.text
+        } else {
+            NoteStore.filter = search.text
+        }
+    }
+    function showFullSearch() {
+        view = "search"
+        focusSearch()
+    }
     Connections {
         target: NoteStore
         function onIndexChanged() { side.refreshTags() }
@@ -85,7 +100,7 @@ Item {
                 anchors.fill: parent
                 leftPadding: 46
                 rightPadding: 44
-                placeholderText: qsTr("Search notes")
+                placeholderText: side.view === "search" ? qsTr("Search in all notes") : qsTr("Search notes")
                 persistentSelection: true
                 placeholderTextColor: Theme.muted
                 color: Theme.fg
@@ -93,10 +108,14 @@ Item {
                 selectedTextColor: Theme.fg
                 font.pixelSize: 14
                 background: null
-                onTextChanged: NoteStore.filter = text
+                onTextChanged: {
+                    if (side.view === "search") searchPanel.query = text
+                    else NoteStore.filter = text
+                }
                 Keys.onEscapePressed: { text = ""; side.forceActiveFocus() }
                 Keys.onDownPressed: list.forceActiveFocus()
                 Keys.onReturnPressed: {
+                    if (side.view === "search") { searchPanel.openFirst(); return }
                     for (let i = 0; i < list.count; ++i) {
                         const item = list.itemAtIndex(i)
                         if (item && !item.isDir) { side.openNote(item.path); break }
@@ -149,12 +168,13 @@ Item {
             spacing: 2
             Repeater {
                 model: [ { key: "files", text: qsTr("Files"), icon: "files" },
-                         { key: "tags", text: qsTr("Tags"), icon: "tag" } ]
+                         { key: "tags", text: qsTr("Tags"), icon: "tag" },
+                         { key: "search", text: qsTr("Search"), icon: "search" } ]
                 delegate: Item {
                     id: seg
                     required property var modelData
                     readonly property bool active: side.view === modelData.key
-                    width: (parent.width - 2) / 2
+                    width: (parent.width - 4) / 3
                     height: 34
                     Rectangle {
                         anchors.fill: parent
@@ -248,9 +268,22 @@ Item {
             Rectangle { width: parent.width - 18; x: 12; height: 1; color: Theme.outline; opacity: 0.6 }
         }
 
+        // full-text search
+        SearchPanel {
+            id: searchPanel
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: side.view === "search"
+            active: visible
+            onOpenMatch: (path, start, length) => side.openMatch(path, start, length)
+            onOpenNote: (path) => side.openNote(path)
+            onRequestReplaceAll: (q, o, r, paths, m, n) => side.requestReplaceAll(q, o, r, paths, m, n)
+        }
+
         // tags view
         ListView {
             id: tagList
+            WheelScroll { view: tagList; parent: tagList }
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: side.view === "tags"
@@ -316,6 +349,7 @@ Item {
         // ---------------------------------------------------------- tree
         ListView {
             id: list
+            WheelScroll { view: list; parent: list }
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: side.view === "files"

@@ -177,6 +177,8 @@ Popup {
         }
 
         Flickable {
+            id: settingsFlick
+            WheelScroll { view: settingsFlick; parent: settingsFlick }
             anchors.top: header.bottom
             anchors.left: parent.left
             anchors.right: parent.right
@@ -238,6 +240,21 @@ Popup {
                             value: Prefs.lineWidth
                             onPicked: (v) => Prefs.lineWidth = v
                         }
+                    }
+                    SettingRow {
+                        title: qsTr("Scroll speed")
+                        subtitle: qsTr("How far one turn of the mouse wheel scrolls")
+                        Row {
+                            spacing: 6
+                            IconButton { anchors.verticalCenter: parent.verticalCenter; icon: "minus"; size: 34; iconSize: 16; restColor: Theme.surface; onClicked: Prefs.scrollSpeed = Math.max(25, Prefs.scrollSpeed - 25) }
+                            Text { anchors.verticalCenter: parent.verticalCenter; width: 52; horizontalAlignment: Text.AlignHCenter; text: Prefs.scrollSpeed + " %"; color: Theme.fg; font.pixelSize: 14 }
+                            IconButton { anchors.verticalCenter: parent.verticalCenter; icon: "plus"; size: 34; iconSize: 16; restColor: Theme.surface; onClicked: Prefs.scrollSpeed = Math.min(400, Prefs.scrollSpeed + 25) }
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("Smooth scrolling")
+                        subtitle: qsTr("Glide to the new position instead of jumping")
+                        MSwitch { checked: Prefs.smoothScroll; onToggled: Prefs.smoothScroll = !Prefs.smoothScroll }
                     }
                     SettingRow {
                         title: qsTr("Word count")

@@ -58,7 +58,8 @@ ApplicationWindow {
 
     function saveTabs() {
         const root = NoteStore.rootPath.length + 1
-        NoteStore.setSetting("tabs", tabs.map(t => t === "graph:" ? t : t.substring(root)))
+        // notes folder tabs are stored relative to it, opened files by full path
+        NoteStore.setSetting("tabs", tabs.map(t => (t === "graph:" || !NoteStore.isInside(t)) ? t : t.substring(root)))
         NoteStore.setSetting("currentTab", currentTab)
     }
     function showInTab(p, newTab) {
@@ -130,18 +131,39 @@ ApplicationWindow {
         const list = typeof v === "string" ? (v === "" ? [] : [v]) : Array.prototype.slice.call(v || [])
         const t = []
         for (const r of list) {
-            const p = r === "graph:" ? r : NoteStore.rootPath + "/" + r
+            let p = r === "graph:" ? r : NoteStore.rootPath + "/" + r
+            if (r.startsWith("/")) {        // a file opened from outside the notes folder
+                if (!NoteStore.exists(r) || NoteStore.isDir(r)) continue
+                p = NoteStore.openExternal(r)
+            }
             if ((p === "graph:" || (NoteStore.exists(p) && !NoteStore.isDir(p))) && t.indexOf(p) < 0) t.push(p)
         }
         if (t.length === 0) {
             const last = NoteStore.setting("lastNote", "")
-            if (last !== "" && NoteStore.exists(last) && !NoteStore.isDir(last)) t.push(last)
+            if (last !== "" && NoteStore.exists(last) && !NoteStore.isDir(last)) t.push(NoteStore.openExternal(last))
         }
         if (t.length === 0) return
         tabs = t
         const c = Math.max(0, Math.min(t.length - 1, NoteStore.setting("currentTab", 0)))
         if (t[c] !== "graph:") sidebar.reveal(t[c])
         activateTab(c)
+    }
+
+    // files from the command line or a file manager's "Open with"
+    function openPaths(list) {
+        for (const raw of list) {
+            const p = NoteStore.openExternal(raw)
+            if (p === "") continue
+            if (NoteStore.isInside(p)) sidebar.reveal(p)
+            openNote(p, tabs.length > 0)
+        }
+        if (win.visibility === Window.Minimized) win.showNormal()
+        win.raise()
+        win.requestActivate()
+    }
+    Connections {
+        target: NoteStore
+        function onOpenRequested(paths) { win.openPaths(paths) }
     }
 
     function newNote(where) {
@@ -171,7 +193,8 @@ ApplicationWindow {
     // from sidebar search: open and jump to the first match
     function openFromSidebar(p) {
         openNote(p)
-        const q = NoteStore.filter
+        // the words searched for, without tag: / path: / file: filters
+        const q = NoteStore.filter.replace(/(^|\s)(tag|path|file):("[^"]*"|\S*)/gi, " ").trim().replace(/^"(.*)"$/, "$1")
         if (q !== "" && NoteStore.baseName(p).toLowerCase().indexOf(q.toLowerCase()) < 0)
             Qt.callLater(() => editor.openFind(q))
     }
@@ -254,6 +277,21 @@ ApplicationWindow {
         onOpenNoteNewTab: (path) => win.openNote(path, true)
         onRequestCheatsheet: cheatsheet.open()
         onRequestSettings: settings.open()
+        onOpenMatch: (path, start, length) => {
+            win.openNote(path)
+            Qt.callLater(() => editor.revealMatch(start, length))
+        }
+        onRequestReplaceAll: (q, o, r, paths, matches, notes) => {
+            replaceConfirm.query = q
+            replaceConfirm.options = o
+            replaceConfirm.replacement = r
+            replaceConfirm.paths = paths
+            replaceConfirm.title = qsTr("Replace in %1?").arg(notes === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(notes))
+            replaceConfirm.message = (matches === 1 ? qsTr("1 match will be replaced") : qsTr("%1 matches will be replaced").arg(matches))
+                                     + (r === "" ? qsTr(" with nothing (deleted).") : qsTr(" with “%1”.").arg(r))
+                                     + qsTr(" You can undo this right after.")
+            replaceConfirm.open()
+        }
         onRequestNewNote: (where) => win.newNote(where)
         onRequestNewFolder: (where) => win.newFolder(where)
         onRequestDelete: (path) => win.askDelete(path)
@@ -369,6 +407,27 @@ ApplicationWindow {
         }
     }
 
+    ConfirmDialog {
+        id: replaceConfirm
+        property string query
+        property var options
+        property string replacement
+        property var paths: []
+        confirmText: qsTr("Replace")
+        confirmIcon: "replace"
+        onConfirmed: {
+            const r = NoteStore.replaceInNotes(query, options, replacement, paths)
+            if (r.error) { snack.show(r.error); return }
+            snack.show((r.replaced === 1 ? qsTr("Replaced 1 match") : qsTr("Replaced %1 matches").arg(r.replaced))
+                       + (r.notes === 1 ? qsTr(" in 1 note") : qsTr(" in %1 notes").arg(r.notes)),
+                       qsTr("Undo"), () => {
+                const u = NoteStore.undoReplace()
+                snack.show(u.skipped > 0 ? qsTr("Restored %1 notes; %2 changed since and were left as they are").arg(u.restored).arg(u.skipped)
+                                         : qsTr("Replace undone"))
+            })
+        }
+    }
+
     Snackbar { id: snack }
 
     Cheatsheet { id: cheatsheet }
@@ -409,8 +468,9 @@ ApplicationWindow {
             { title: qsTr("Open previous daily note"), icon: "chevronLeft", shortcut: "", run: () => win.adjacentDaily(-1) },
             { title: qsTr("Open next daily note"), icon: "chevron", shortcut: "", run: () => win.adjacentDaily(1) },
             { title: qsTr("Quick switcher: open a note"), icon: "search", shortcut: "Ctrl+O", run: () => switcher.open() },
-            { title: qsTr("Search all notes"), icon: "search", shortcut: "Ctrl+Shift+F", run: () => { win.sidebarShown = true; sidebar.focusSearch() } },
+            { title: qsTr("Search all notes"), icon: "search", shortcut: "Ctrl+Shift+F", run: () => { win.sidebarShown = true; sidebar.showFullSearch() } },
             { title: qsTr("Find in note"), icon: "search", shortcut: "Ctrl+F", available: () => editor.path !== "", run: () => editor.openFind() },
+            { title: qsTr("Replace in note"), icon: "replace", shortcut: "Ctrl+H", available: () => editor.path !== "" && editor.mode !== "read", run: () => editor.openFind(undefined, true) },
             { title: qsTr("Show tags"), icon: "tag", shortcut: "", run: () => { win.sidebarShown = true; sidebar.view = "tags" } },
             { title: qsTr("Toggle sidebar"), icon: "sidebar", shortcut: "Ctrl+\\", run: () => win.sidebarShown = !win.sidebarShown },
             { title: qsTr("Show links panel"), icon: "backlink", shortcut: "Ctrl+Shift+B", run: () => win.showPanel("links") },
@@ -480,8 +540,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+N"; onActivated: win.newNote(sidebar.selectedPath) }
     Shortcut { sequence: "Ctrl+Shift+N"; onActivated: win.newFolder(sidebar.selectedPath) }
     Shortcut { sequence: StandardKey.Save; onActivated: editor.save() }
-    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: { if (!win.sidebarShown) win.sidebarShown = true; sidebar.focusSearch() } }
+    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: { if (!win.sidebarShown) win.sidebarShown = true; sidebar.showFullSearch() } }
     Shortcut { sequence: "Ctrl+F"; enabled: editor.path !== ""; onActivated: editor.openFind() }
+    Shortcut { sequence: "Ctrl+H"; enabled: editor.path !== "" && editor.mode !== "read"; onActivated: editor.openFind(undefined, true) }
     Shortcut { sequence: "Ctrl+O"; onActivated: switcher.open() }
     Shortcut { sequence: "Ctrl+Shift+B"; onActivated: win.showPanel("links") }
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: win.showPanel("outline") }
@@ -505,5 +566,7 @@ ApplicationWindow {
     Component.onCompleted: {
         ColorScheme.refresh()
         restoreTabs()
+        const pending = NoteStore.takePendingOpens()
+        if (pending.length > 0) openPaths(pending)
     }
 }

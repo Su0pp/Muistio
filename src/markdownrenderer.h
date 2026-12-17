@@ -48,6 +48,10 @@ public:
     Q_INVOKABLE int taskIndexAt(int pos) const;
     Q_INVOKABLE int blockStart(int pos) const;
     Q_INVOKABLE QVariantList headingPositions() const;
+    // [{start, end}] document positions of each quote, for drawing the side bar
+    Q_INVOKABLE QVariantList quoteRanges() const;
+    Q_INVOKABLE QVariantList embedRanges() const { return m_embedRanges; }
+    Q_INVOKABLE void refresh() { render(); }
 
 signals:
     void textDocumentChanged();
@@ -62,7 +66,8 @@ signals:
 private:
     void render();
     QString preprocess(const QString &md);
-    QString transformInline(const QString &segment) const;
+    QString transformInline(const QString &segment, const QString &fromPath) const;
+    QStringList expandEmbeds(const QStringList &lines) const;
     void style(QTextDocument *doc) const;
     void applySentinels(QTextDocument *doc, QChar open, QChar close, int kind) const;
 
@@ -75,5 +80,7 @@ private:
     QTimer m_timer;
     QStringList m_folded;
     bool m_strict = false;
+    mutable QVariantList m_quoteRanges;
+    mutable QVariantList m_embedRanges;
     QStringList m_headingKeys;
 };

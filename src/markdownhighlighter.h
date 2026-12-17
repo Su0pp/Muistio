@@ -46,6 +46,11 @@ public:
     Q_INVOKABLE QVariantList decorations() const;
     // Folding: re-apply after edits; key of the fold hiding pos ("" if visible)
     Q_INVOKABLE void applyFolds();
+    // live preview: the view reports how tall an embedded note's card is
+    Q_INVOKABLE void setEmbedHeight(const QString &target, int height);
+    // replaces [{start, length, replacement}] in the editor's text as one undo step;
+    // returns the position just after the last replacement
+    Q_INVOKABLE int replaceRanges(const QVariantList &ranges);
     Q_INVOKABLE QString foldHiding(int pos) const;
 
 signals:
@@ -61,6 +66,7 @@ protected:
     void highlightBlock(const QString &text) override;
 
 private:
+    void collapseEmptyHidden();
     enum State { Normal = 0, InFence = 1, InFrontMatter = 2 };
 
     struct Hide { int start; int length; qreal gap; };
@@ -88,6 +94,9 @@ private:
     QVector<Hide> m_hides;
     bool m_hrLine = false;
     QString m_imageSpec;
+    QString m_embedTarget;              // ![[Note]] line in the block being highlighted
+    QHash<QString, int> m_embedHeights;
+    bool isNoteEmbed(const QString &wiki) const;
     mutable QHash<QString, QSize> m_imageSizes;
     QSet<int> m_hiddenBlocks;
     QTimer m_colorTimer; // lines inside folded sections (live preview)

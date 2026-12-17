@@ -1,0 +1,52 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  arch:
+    name: Arch Linux (latest Qt)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install dependencies
+        run: pacman -Syu --noconfirm --needed base-devel cmake qt6-base qt6-declarative git
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Start the app
+        run: sh .github/scripts/smoke-test.sh build/muistio
+
+      - name: Install
+        run: DESTDIR="$PWD/pkg" cmake --install build
+
+  ubuntu:
+    name: Ubuntu 24.04 (Qt 6.4, oldest supported)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake qt6-base-dev qt6-base-private-dev qt6-declarative-dev libgl-dev \
+            qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-shapes \
+            qml6-module-qtquick-dialogs qml6-module-qtquick-templates qml6-module-qtquick-window \
+            qml6-module-qtqml-workerscript
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Start the app
+        run: sh .github/scripts/smoke-test.sh build/muistio

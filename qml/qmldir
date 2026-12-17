@@ -27,3 +27,8 @@ TabStrip 1.0 TabStrip.qml
 Cheatsheet 1.0 Cheatsheet.qml
 MSwitch 1.0 MSwitch.qml
 SettingsPage 1.0 SettingsPage.qml
+WheelScroll 1.0 WheelScroll.qml
+EmbedCard 1.0 EmbedCard.qml
+OptionChip 1.0 OptionChip.qml
+TextButton 1.0 TextButton.qml
+SearchPanel 1.0 SearchPanel.qml

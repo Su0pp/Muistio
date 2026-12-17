@@ -28,6 +28,7 @@ Item {
 
     ListView {
         id: list
+        WheelScroll { view: list; parent: list }
         anchors.fill: parent
         clip: true
         spacing: 2

@@ -72,12 +72,30 @@ public:
     Q_INVOKABLE int taskCharPos(const QString &text, int ordinal) const;
     Q_INVOKABLE QString linkAt(const QString &text, int pos) const;
     Q_INVOKABLE bool isInside(const QString &path) const { return insideRoot(path); }
+    // files opened from outside the notes folder (file manager, command line)
+    Q_INVOKABLE QString openExternal(const QString &path);
+    Q_INVOKABLE bool isExternal(const QString &path) const;
+    Q_INVOKABLE QString folderLabel(const QString &path) const;
+    Q_INVOKABLE QStringList takePendingOpens();
+    void requestOpen(const QStringList &paths, bool pending);
 
     // index-backed queries
     Q_INVOKABLE QVariantList backlinks(const QString &path) const;
     Q_INVOKABLE QVariantList outgoingLinks(const QString &path) const;
     Q_INVOKABLE QVariantList unlinkedMentions(const QString &path) const;
     Q_INVOKABLE QVariantList searchNotes(const QString &query, int limit = 30) const;
+    // full-text search with options {caseSensitive, wholeWord, regex} and
+    // tag: / path: / file: filters; with replace set, matches carry their replacement
+    Q_INVOKABLE QVariantMap searchAll(const QString &query, const QVariantMap &options,
+                                      const QVariant &replace = QVariant()) const;
+    // find in one text (no filters), for find-in-note
+    Q_INVOKABLE QVariantMap matchText(const QString &text, const QString &query, const QVariantMap &options,
+                                      const QVariant &replace = QVariant()) const;
+    // replace in every matching note (or only in `paths`, if given); undoable with undoReplace
+    Q_INVOKABLE QVariantMap replaceInNotes(const QString &query, const QVariantMap &options,
+                                           const QString &replacement, const QStringList &paths = {});
+    Q_INVOKABLE QVariantMap undoReplace();
+    Q_INVOKABLE bool canUndoReplace() const { return !m_replaceBackup.isEmpty(); }
     Q_INVOKABLE QVariantList recentNotes() const;
     Q_INVOKABLE void addRecent(const QString &path);
     // tags
@@ -115,6 +133,7 @@ public:
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
 
 signals:
+    void openRequested(const QStringList &paths);
     void rootPathChanged();
     void noteCountChanged();
     void filterChanged();
@@ -181,6 +200,10 @@ private:
     QString m_root;
     QString m_filter;
     QString m_openNote;
+    QSet<QString> m_external;
+    QStringList m_pendingOpens;
+    struct ReplaceBackup { QString before; QString after; };
+    QHash<QString, ReplaceBackup> m_replaceBackup; // last replace across notes
     int m_noteCount = 0;
     QVector<Node> m_nodes;
     QSet<QString> m_expanded;

@@ -44,6 +44,8 @@ Popup {
         { code: "[[Note name#Heading]]", html: "<span style='color:" + Theme.purple + "'><u>Note name › Heading</u></span>" },
         { code: "[text](https://example.com)", html: "<span style='color:" + Theme.blue + "'><u>text</u></span>" },
         { code: "![[image.png]]", html: qsTr("embedded image (paste or drop one in)") },
+        { code: "![[Note]]", html: qsTr("another note, shown in place (on a line of its own)") },
+        { code: "![[Note#Heading]]", html: qsTr("just one section of another note") },
         { code: "#tag  #nested/tag", html: "<span style='color:" + Theme.cyan + "'>#tag</span>" },
         { group: qsTr("Lists") },
         { code: "- item", html: "• item" },
@@ -53,6 +55,8 @@ Popup {
         { code: qsTr("Tab / Shift+Tab"), html: qsTr("indent / outdent a list item") },
         { group: qsTr("Blocks") },
         { code: "> quote", html: "<i style='color:" + Theme.fgDim + "'>quote</i>" },
+        { code: "> a quote with *style*", html: qsTr("styles combine: an italic word inside a quote") },
+        { code: "***bold italic***", html: "<b><i>bold italic</i></b>" },
         { code: "```lang\ncode\n```", html: "<span style='color:" + Theme.green + ";font-family:monospace'>code block</span>" },
         { code: "| a | b |\n|---|---|\n| 1 | 2 |", html: qsTr("table") },
         { code: "---", html: qsTr("horizontal line") },
@@ -70,7 +74,8 @@ Popup {
         { keys: "Ctrl+P", what: qsTr("Command palette") },
         { keys: "Ctrl+O", what: qsTr("Quick switcher") },
         { keys: "Ctrl+F", what: qsTr("Find in note") },
-        { keys: "Ctrl+Shift+F", what: qsTr("Search all notes") },
+        { keys: "Ctrl+H", what: qsTr("Replace in note") },
+        { keys: "Ctrl+Shift+F", what: qsTr("Search all notes (tag: path: file: filters)") },
         { keys: "Ctrl+G", what: qsTr("Graph view") },
         { group: qsTr("Tabs & view") },
         { keys: "Ctrl+T", what: qsTr("New tab") },
@@ -119,6 +124,8 @@ Popup {
         }
 
         ListView {
+            id: sheetList
+            WheelScroll { view: sheetList; parent: sheetList }
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

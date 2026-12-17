@@ -53,7 +53,10 @@ Item {
 
     // ------------------------------------------------------------ folding
     property var folded: []
-    function foldSettingKey() { return "folds/" + path.substring(NoteStore.rootPath.length + 1) }
+    function foldSettingKey() {
+        return NoteStore.isInside(path) ? "folds/" + path.substring(NoteStore.rootPath.length + 1)
+                                        : "foldsOutside/" + encodeURIComponent(path)
+    }
     function loadFolds() {
         if (path === "") { folded = []; return }
         const v = NoteStore.setting(foldSettingKey(), [])
@@ -193,11 +196,22 @@ Item {
     }
 
     // ------------------------------------------------------------- find
-    property var findHits: []
+    property var findHits: []        // [{start, length, replacement}]
     property int findIndex: -1
+    property string findError: ""
+    property bool findCase: NoteStore.setting("findCase", false)
+    property bool findWord: NoteStore.setting("findWord", false)
+    property bool findRegex: NoteStore.setting("findRegex", false)
+    property bool replaceOpen: false
+    onFindCaseChanged: { NoteStore.setSetting("findCase", findCase); if (findBar.visible) runFind(0, true) }
+    onFindWordChanged: { NoteStore.setSetting("findWord", findWord); if (findBar.visible) runFind(0, true) }
+    onFindRegexChanged: { NoteStore.setSetting("findRegex", findRegex); if (findBar.visible) runFind(0, true) }
 
-    function openFind(query) {
+    function findOptions() { return { caseSensitive: findCase, wholeWord: findWord, regex: findRegex } }
+
+    function openFind(query, withReplace) {
         findBar.visible = true
+        replaceOpen = !!withReplace && mode !== "read"
         if (query !== undefined && query !== "") findField.text = query
         else {
             const sel = mode === "read" ? "" : area.selectedText
@@ -209,6 +223,7 @@ Item {
     }
     function closeFind() {
         findBar.visible = false
+        replaceOpen = false
         findHits = []
         findIndex = -1
         focusBody()
@@ -216,29 +231,68 @@ Item {
     function runFind(step, fromCursor) {
         const q = findField.text
         const reading = mode === "read"
-        const hay = (reading ? preview.plainText() : area.text).toLowerCase()
-        const hits = []
-        if (q !== "") {
-            const needle = q.toLowerCase()
-            for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + Math.max(1, needle.length)))
-                hits.push(i)
-        }
+        const res = q === "" ? { hits: [] }
+                             : NoteStore.matchText(reading ? preview.plainText() : area.text, q, findOptions(),
+                                                   replaceOpen ? replaceField.text : undefined)
+        findError = res.error || ""
+        const hits = res.hits
         findHits = hits
         if (hits.length === 0) { findIndex = -1; return }
         if (fromCursor) {
             const from = reading ? 0 : area.selectionStart
-            let i = hits.findIndex(h => h >= from)
+            let i = hits.findIndex(h => h.start >= from)
             findIndex = i < 0 ? 0 : i
         } else {
             findIndex = (findIndex + step + hits.length) % hits.length
         }
-        const start = hits[findIndex]
+        const h = hits[findIndex]
         if (reading) {
-            preview.selectRange(start, start + q.length)
+            preview.selectRange(h.start, h.start + h.length)
         } else {
-            area.select(start, start + q.length)
-            flick.ensureVisible(area.positionToRectangle(start))
+            area.select(h.start, h.start + h.length)
+            flick.ensureVisible(area.positionToRectangle(h.start))
         }
+    }
+    function replaceCurrent() {
+        if (mode === "read" || findIndex < 0) return
+        const h = findHits[findIndex]
+        // the match must still be what's selected (the text may have changed)
+        if (area.selectionStart !== h.start || area.selectionEnd !== h.start + h.length) { runFind(0, true); return }
+        const after = hl.replaceRanges([h])
+        area.cursorPosition = after
+        runFind(0, true)
+    }
+    function replaceAll() {
+        if (mode === "read") return
+        runFind(0, true)
+        const n = findHits.length
+        if (n === 0) return
+        const after = hl.replaceRanges(findHits)
+        area.cursorPosition = Math.max(0, Math.min(after, area.length))
+        runFind(0, true)
+        message(n === 1 ? qsTr("Replaced 1 match") : qsTr("Replaced %1 matches").arg(n))
+    }
+
+    // jump to a search result: select it in the editor, or the same occurrence in the reading view
+    function revealMatch(start, length) {
+        if (mode !== "read") {
+            area.select(start, Math.min(area.length, start + length))
+            flick.ensureVisible(area.positionToRectangle(start))
+            focusBody()
+            return
+        }
+        const src = area.text
+        const needle = src.substr(start, length).toLowerCase()
+        if (needle === "") return
+        let k = 0
+        for (let i = src.toLowerCase().indexOf(needle); i >= 0 && i < start; i = src.toLowerCase().indexOf(needle, i + 1)) ++k
+        const shown = preview.plainText().toLowerCase()
+        let at = -1
+        for (let i = shown.indexOf(needle), n = 0; i >= 0; i = shown.indexOf(needle, i + 1), ++n) {
+            at = i
+            if (n === k) break
+        }
+        if (at >= 0) preview.selectRange(at, at + needle.length)
     }
 
     // ------------------------------------------------------ autocomplete
@@ -553,6 +607,8 @@ Item {
         x: title.x + 4
         width: title.width - 8
         text: {
+            if (ed.path !== "" && NoteStore.isExternal(ed.path))
+                return NoteStore.folderLabel(ed.path).split("/").filter(x => x !== "").join("  ›  ")
             const rel = ed.path === "" ? "" : NoteStore.relativeFolder(ed.path)
             return rel === "" ? qsTr("Notes") : qsTr("Notes") + "  ›  " + rel.split("/").join("  ›  ")
         }
@@ -599,6 +655,7 @@ Item {
     // ---------------------------------------------------------------- body
     Flickable {
         id: flick
+        WheelScroll { view: flick; parent: flick }
         visible: ed.showNote && ed.mode !== "read"
         anchors.top: title.bottom
         anchors.topMargin: 8
@@ -780,6 +837,25 @@ Item {
                         fillMode: Image.PreserveAspectFit
                         smooth: true
                         mipmap: true
+                    }
+                    // embedded note
+                    Loader {
+                        active: deco.kind === "embed"
+                        visible: !deco.lineActive
+                        x: deco.r.x
+                        y: deco.r.y + (deco.r.height - (item ? item.height : 0)) / 2
+                        width: area.width - deco.r.x
+                        sourceComponent: EmbedCard {
+                            width: area.width - deco.r.x
+                            target: deco.modelData.target
+                            notePath: ed.path
+                            onContentHeightChanged: if (contentHeight > 0) hl.setEmbedHeight(target, Math.ceil(contentHeight))
+                            onLinkActivated: (link) => ed.linkActivated(link)
+                            onClicked: {
+                                area.cursorPosition = deco.modelData.pos
+                                area.forceActiveFocus()
+                            }
+                        }
                     }
                     // fold arrow in the left margin
                     Item {
@@ -1188,47 +1264,131 @@ Item {
         anchors.topMargin: 6
         anchors.right: parent.right
         anchors.rightMargin: 16
-        width: Math.min(400, ed.width - 32)
-        height: 48
+        width: Math.min(520, ed.width - 32)
+        height: ed.replaceOpen ? 96 : 48
         radius: 24
         color: Theme.surfaceHi
-        border.color: findField.activeFocus ? Theme.blue : Theme.outline
+        border.color: findField.activeFocus || replaceField.activeFocus ? Theme.blue : Theme.outline
         border.width: 1
+        Behavior on height { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+        clip: true
 
-        Icon { x: 16; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 18; color: Theme.blue }
-        TextField {
-            id: findField
-            anchors.left: parent.left
-            anchors.leftMargin: 40
-            anchors.right: findCount.left
-            anchors.verticalCenter: parent.verticalCenter
-            placeholderText: qsTr("Find in note")
-            placeholderTextColor: Theme.muted
-            color: Theme.fg
-            selectionColor: Theme.selectionStrong
-            selectedTextColor: Theme.fg
-            persistentSelection: true
-            font.pixelSize: 14
-            background: null
-            onTextChanged: ed.runFind(0, true)
-            Keys.onReturnPressed: (e) => ed.runFind((e.modifiers & Qt.ShiftModifier) ? -1 : 1, false)
-            Keys.onEnterPressed: (e) => ed.runFind((e.modifiers & Qt.ShiftModifier) ? -1 : 1, false)
-            Keys.onEscapePressed: ed.closeFind()
-            TextMenuArea {}
+        Item {
+            id: findRow
+            width: parent.width
+            height: 48
+            IconButton {
+                id: replaceToggle
+                x: 7
+                anchors.verticalCenter: parent.verticalCenter
+                size: 34; iconSize: 16
+                icon: ed.replaceOpen ? "chevronUp" : "replace"
+                enabled: ed.mode !== "read"
+                opacity: enabled ? 1 : 0.4
+                tooltip: ed.replaceOpen ? qsTr("Hide replace") : qsTr("Replace (Ctrl+H)")
+                onClicked: { ed.replaceOpen = !ed.replaceOpen; ed.runFind(0, true) }
+            }
+            TextField {
+                id: findField
+                anchors.left: replaceToggle.right
+                anchors.leftMargin: 2
+                anchors.right: findCount.left
+                anchors.verticalCenter: parent.verticalCenter
+                placeholderText: qsTr("Find in note")
+                placeholderTextColor: Theme.muted
+                color: Theme.fg
+                selectionColor: Theme.selectionStrong
+                selectedTextColor: Theme.fg
+                persistentSelection: true
+                font.pixelSize: 14
+                background: null
+                onTextChanged: ed.runFind(0, true)
+                Keys.onReturnPressed: (e) => ed.runFind((e.modifiers & Qt.ShiftModifier) ? -1 : 1, false)
+                Keys.onEnterPressed: (e) => ed.runFind((e.modifiers & Qt.ShiftModifier) ? -1 : 1, false)
+                Keys.onEscapePressed: ed.closeFind()
+                Keys.onTabPressed: if (ed.replaceOpen) replaceField.forceActiveFocus()
+                Keys.onPressed: (e) => ed.findBarKey(e)
+                TextMenuArea {}
+            }
+            Text {
+                id: findCount
+                anchors.right: optRow.left
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                text: findField.text === "" ? "" : ed.findError !== "" ? qsTr("Invalid pattern")
+                      : ed.findHits.length === 0 ? qsTr("No results")
+                      : (ed.findIndex + 1) + " / " + ed.findHits.length
+                color: (ed.findHits.length === 0 && findField.text !== "") ? Theme.red : Theme.muted
+                font.pixelSize: 12
+            }
+            Row {
+                id: optRow
+                anchors.right: findPrev.left
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 2
+                OptionChip { label: "Aa"; checked: ed.findCase; tooltip: qsTr("Match case (Alt+C)"); onToggled: ed.findCase = !ed.findCase }
+                OptionChip { label: "W"; underline: true; checked: ed.findWord; tooltip: qsTr("Whole words (Alt+W)"); onToggled: ed.findWord = !ed.findWord }
+                OptionChip { label: ".*"; mono: true; checked: ed.findRegex; tooltip: qsTr("Regular expression (Alt+R)"); onToggled: ed.findRegex = !ed.findRegex }
+            }
+            IconButton { id: findPrev; anchors.right: findNext.left; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 18; icon: "chevronUp"; tooltip: qsTr("Previous (Shift+Enter)"); onClicked: ed.runFind(-1, false) }
+            IconButton { id: findNext; anchors.right: findClose.left; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 18; icon: "chevronDown"; tooltip: qsTr("Next (Enter)"); onClicked: ed.runFind(1, false) }
+            IconButton { id: findClose; anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 16; icon: "close"; onClicked: ed.closeFind() }
         }
-        Text {
-            id: findCount
-            anchors.right: findPrev.left
-            anchors.rightMargin: 6
-            anchors.verticalCenter: parent.verticalCenter
-            text: findField.text === "" ? "" : ed.findHits.length === 0 ? qsTr("No results")
-                                                                         : (ed.findIndex + 1) + " / " + ed.findHits.length
-            color: ed.findHits.length === 0 && findField.text !== "" ? Theme.red : Theme.muted
-            font.pixelSize: 12
+        Item {
+            y: 48
+            width: parent.width
+            height: 48
+            visible: ed.replaceOpen
+            Rectangle { x: 16; width: parent.width - 32; height: 1; color: Theme.outline; opacity: 0.6 }
+            TextField {
+                id: replaceField
+                anchors.left: parent.left
+                anchors.leftMargin: 43
+                anchors.right: replaceOne.left
+                anchors.verticalCenter: parent.verticalCenter
+                placeholderText: ed.findRegex ? qsTr("Replace with ($1 for groups)") : qsTr("Replace with")
+                placeholderTextColor: Theme.muted
+                color: Theme.fg
+                selectionColor: Theme.selectionStrong
+                selectedTextColor: Theme.fg
+                font.pixelSize: 14
+                background: null
+                onTextChanged: ed.runFind(0, true)
+                Keys.onReturnPressed: (e) => (e.modifiers & Qt.ControlModifier) ? ed.replaceAll() : ed.replaceCurrent()
+                Keys.onEnterPressed: (e) => (e.modifiers & Qt.ControlModifier) ? ed.replaceAll() : ed.replaceCurrent()
+                Keys.onEscapePressed: ed.closeFind()
+                Keys.onBacktabPressed: findField.forceActiveFocus()
+                Keys.onPressed: (e) => ed.findBarKey(e)
+                TextMenuArea {}
+            }
+            TextButton {
+                id: replaceOne
+                anchors.right: replaceAllBtn.left
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Replace")
+                enabled: ed.findHits.length > 0
+                tooltip: qsTr("Replace this match (Enter)")
+                onClicked: ed.replaceCurrent()
+            }
+            TextButton {
+                id: replaceAllBtn
+                anchors.right: parent.right
+                anchors.rightMargin: 10
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("All")
+                enabled: ed.findHits.length > 0
+                tooltip: qsTr("Replace all matches in this note (Ctrl+Enter)")
+                onClicked: ed.replaceAll()
+            }
         }
-        IconButton { id: findPrev; anchors.right: findNext.left; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 18; icon: "chevronUp"; tooltip: qsTr("Previous (Shift+Enter)"); onClicked: ed.runFind(-1, false) }
-        IconButton { id: findNext; anchors.right: findClose.left; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 18; icon: "chevronDown"; tooltip: qsTr("Next (Enter)"); onClicked: ed.runFind(1, false) }
-        IconButton { id: findClose; anchors.right: parent.right; anchors.rightMargin: 7; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 16; icon: "close"; onClicked: ed.closeFind() }
+    }
+    function findBarKey(e) {
+        if (!(e.modifiers & Qt.AltModifier)) return
+        if (e.key === Qt.Key_C) { findCase = !findCase; e.accepted = true }
+        else if (e.key === Qt.Key_W) { findWord = !findWord; e.accepted = true }
+        else if (e.key === Qt.Key_R) { findRegex = !findRegex; e.accepted = true }
     }
 
     // ------------------------------------------------- autocomplete popup
@@ -1252,6 +1412,7 @@ Item {
 
         ListView {
             id: acList
+            WheelScroll { view: acList; parent: acList }
             x: 8; y: 8
             width: parent.width - 16
             height: contentHeight

@@ -12,6 +12,9 @@ Item {
     property alias flick: flick
     property var folded: []
     property var keyHandler: null
+    property var quotes: []
+    property var embeds: []
+    property int layoutRev: 0
     signal toggleFold(string key)
 
     signal linkActivated(string link)
@@ -53,6 +56,7 @@ Item {
 
     Flickable {
         id: flick
+        WheelScroll { view: flick; parent: flick }
         anchors.fill: parent
         clip: true
         contentWidth: width
@@ -109,6 +113,49 @@ Item {
 
             TextMenuArea {}
 
+            onWidthChanged: Qt.callLater(() => pv.layoutRev++)
+            onContentHeightChanged: Qt.callLater(() => pv.layoutRev++)
+
+            // embedded notes: a card behind the text
+            Repeater {
+                model: pv.embeds
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property rect a: (pv.layoutRev, view.positionToRectangle(modelData.start))
+                    readonly property rect b: (pv.layoutRev, view.positionToRectangle(Math.max(modelData.start, modelData.end)))
+                    z: -1
+                    x: a.x - 14
+                    y: a.y - 12
+                    width: view.width - a.x + 14
+                    height: Math.max(a.height, b.y + b.height - a.y) + 24
+                    radius: Theme.radiusL
+                    color: Theme.surface
+                    border.width: 1
+                    border.color: Theme.outlineDim
+                    Rectangle {   // accent on the left, like a quote bar
+                        x: 0; y: 14; width: 3; height: parent.height - 28; radius: 1.5
+                        color: Theme.blue
+                        opacity: 0.8
+                    }
+                }
+            }
+
+            // purple bar beside each quote (same as live preview)
+            Repeater {
+                model: pv.quotes
+                delegate: Rectangle {
+                    required property var modelData
+                    readonly property rect a: (pv.layoutRev, view.positionToRectangle(modelData.start))
+                    readonly property rect b: (pv.layoutRev, view.positionToRectangle(Math.max(modelData.start, modelData.end)))
+                    x: a.x - 14
+                    y: a.y
+                    width: 3
+                    height: Math.max(a.height, b.y + b.height - a.y)
+                    radius: 1.5
+                    color: Theme.purple
+                }
+            }
+
             MarkdownRenderer {
                 id: renderer
                 textDocument: view.textDocument
@@ -118,9 +165,20 @@ Item {
                 contentWidth: view.width
                 folded: pv.folded
                 strictLineBreaks: Prefs.strictLineBreaks
-                onRendered: pv.rendered()
+                onRendered: {
+                    pv.quotes = renderer.quoteRanges()
+                    pv.embeds = renderer.embedRanges()
+                    Qt.callLater(() => pv.layoutRev++)
+                    pv.rendered()
+                }
             }
         }
+    }
+
+    // embedded notes follow edits to them
+    Connections {
+        target: NoteStore
+        function onIndexChanged() { if (pv.embeds.length > 0) renderer.refresh() }
     }
 
     Text {

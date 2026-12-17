@@ -11,6 +11,13 @@
 #include <QTextDocument>
 #include <QUrl>
 
+// Used only to collapse blank lines inside folded sections without touching
+// the undo history (see collapseEmptyHidden).
+#ifdef MUISTIO_HAVE_GUI_PRIVATE
+#include <private/qtextdocument_p.h>
+#include <private/qtextformat_p.h>
+#endif
+
 namespace {
 // Current palette (Tokyo Night, or turned towards the wallpaper by ColorScheme)
 QColor fg, fgDim, muted, blue, cyan, purple, green, orange, yellow, red, surface;
@@ -284,6 +291,7 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
     m_hides.clear();
     m_hrLine = false;
     m_imageSpec.clear();
+    m_embedTarget.clear();
     highlightImpl(text);
     const int n = currentBlock().blockNumber();
     if (m_live && m_hiddenBlocks.contains(n)) {
@@ -291,6 +299,7 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
         m_hides.clear();
         m_hrLine = false;
         m_imageSpec.clear();
+        m_embedTarget.clear();
         m_hides.append({0, int(text.length()), 0});
         applyLive(text);
         return;
@@ -315,6 +324,18 @@ void MarkdownHighlighter::applyLive(const QString &text)
             m_hides.clear();
             m_hides.append({1, len - 1, 0});
         }
+    }
+    if (!m_embedTarget.isEmpty() && len > 0) {
+        // the card is drawn by the view; reserve its height the same way
+        const int h = m_embedHeights.value(m_embedTarget, 96);
+        QTextCharFormat big;
+        big.setForeground(Qt::transparent);
+        big.setProperty(QTextFormat::FontPixelSize, qMax(8, int(h / 1.17)));
+        big.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+        big.setFontLetterSpacing(0);
+        setFormat(0, 1, big);
+        m_hides.clear();
+        m_hides.append({1, len - 1, 0});
     }
     if (m_hrLine) {
         QTextCharFormat t;
@@ -412,6 +433,8 @@ void MarkdownHighlighter::highlightImpl(const QString &text)
         const QString spec = wiki.isEmpty() ? m.captured(2) : QStringLiteral("wiki:") + wiki;
         if (!wiki.isEmpty() ? exts.contains(QFileInfo(wiki).suffix().toLower()) : true)
             m_imageSpec = spec;
+        else if (isNoteEmbed(wiki))
+            m_embedTarget = wiki;
     }
 
     int from = 0;
@@ -605,6 +628,11 @@ QVariantList MarkdownHighlighter::decorations() const
         }
         if (const auto m = imageLineRe.match(text); m.hasMatch()) {
             const QString wiki = m.captured(1).trimmed();
+            if (!wiki.isEmpty() && !exts.contains(QFileInfo(wiki).suffix().toLower()) && isNoteEmbed(wiki)) {
+                out << QVariantMap{{"type", "embed"}, {"pos", pos}, {"block", n}, {"target", wiki},
+                                   {"h", m_embedHeights.value(wiki, 96)}};
+                continue;
+            }
             if (wiki.isEmpty() || exts.contains(QFileInfo(wiki).suffix().toLower())) {
                 const QString spec = wiki.isEmpty() ? m.captured(2) : QStringLiteral("wiki:") + wiki;
                 const QSize sz = imageSize(spec);
@@ -680,11 +708,112 @@ void MarkdownHighlighter::applyFolds()
         if (m_hiddenBlocks.contains(n))
             changed.remove(n);
     m_hiddenBlocks = hidden;
+    collapseEmptyHidden();
     for (int n : std::as_const(changed)) {
         const QTextBlock b = doc->findBlockByNumber(n);
         if (b.isValid())
             rehighlightBlock(b);
     }
+    emit layoutChanged();
+}
+
+// The highlighter hides folded lines by shrinking their characters, but that
+// still leaves a couple of pixels per line (and a blank line has no characters
+// to shrink at all), which adds up under a long section. Hidden lines get a
+// near-zero line height instead. That's a block format change, which through
+// QTextCursor would land in the undo history (or, with undo switched off,
+// wipe it), so it's made directly on the document's block table.
+void MarkdownHighlighter::collapseEmptyHidden()
+{
+#ifndef MUISTIO_HAVE_GUI_PRIVATE
+    return; // built without Qt's private headers: blank lines keep their height
+#else
+    static const int kCollapsed = QTextFormat::UserProperty + 41;
+    QTextDocument *doc = document();
+    if (!doc)
+        return;
+    QTextDocumentPrivate *d = QTextDocumentPrivate::get(doc);
+    int from = -1, to = -1;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const bool want = m_hiddenBlocks.contains(b.blockNumber());
+        QTextBlockFormat bf = b.blockFormat();
+        const bool has = bf.boolProperty(kCollapsed);
+        if (want == has)
+            continue;
+        if (want) {
+            bf.setProperty(kCollapsed, true);
+            bf.setLineHeight(0.01, QTextBlockFormat::FixedHeight);
+        } else {
+            bf.clearProperty(kCollapsed);
+            bf.clearProperty(QTextFormat::LineHeight);
+            bf.clearProperty(QTextFormat::LineHeightType);
+        }
+        QTextDocumentPrivate::block(b)->format = d->formatCollection()->indexForFormat(bf);
+        if (from < 0)
+            from = b.position();
+        to = b.position() + b.length();
+    }
+    if (from < 0)
+        return;
+    // relayout the changed range; nothing is added to the undo stack
+    d->beginEditBlock();
+    d->documentChange(from, to - from);
+    d->endEditBlock();
+#endif
+}
+
+int MarkdownHighlighter::replaceRanges(const QVariantList &ranges)
+{
+    QTextDocument *doc = document();
+    if (!doc || ranges.isEmpty())
+        return -1;
+    // back to front, so earlier positions stay valid
+    QVector<QVariantMap> rs;
+    for (const QVariant &v : ranges)
+        rs << v.toMap();
+    std::sort(rs.begin(), rs.end(), [](const QVariantMap &a, const QVariantMap &b) {
+        return a.value("start").toInt() > b.value("start").toInt();
+    });
+    QTextCursor c(doc);
+    c.beginEditBlock();
+    int shift = 0;
+    for (const QVariantMap &r : std::as_const(rs)) {
+        const int start = r.value("start").toInt();
+        const int length = r.value("length").toInt();
+        const QString rep = r.value("replacement").toString();
+        if (start < 0 || start + length > doc->characterCount() - 1)
+            continue;
+        c.setPosition(start);
+        c.setPosition(start + length, QTextCursor::KeepAnchor);
+        c.insertText(rep);
+        shift += rep.size() - length;
+    }
+    c.endEditBlock();
+    const QVariantMap last = rs.first(); // highest start
+    return last.value("start").toInt() + last.value("replacement").toString().size()
+           + (shift - (last.value("replacement").toString().size() - last.value("length").toInt()));
+}
+
+bool MarkdownHighlighter::isNoteEmbed(const QString &wiki) const
+{
+    if (!s_store || wiki.isEmpty())
+        return false;
+    const QString path = s_store->resolveWikiLink(wiki.section(QLatin1Char('#'), 0, 0).trimmed(), m_notePath);
+    return !path.isEmpty() && path != m_notePath;
+}
+
+void MarkdownHighlighter::setEmbedHeight(const QString &target, int height)
+{
+    height = qBound(24, height, 4000);
+    if (m_embedHeights.value(target, -1) == height)
+        return;
+    m_embedHeights.insert(target, height);
+    QTextDocument *doc = document();
+    if (!doc)
+        return;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
+        if (b.text().contains(QStringLiteral("![[") + target))
+            rehighlightBlock(b);
     emit layoutChanged();
 }
 
