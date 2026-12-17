@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.10.0 LANGUAGES CXX)
+project(muistio VERSION 0.11.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,6 +17,7 @@ qt_add_executable(muistio
     src/notestore.h src/notestore.cpp
     src/search.h src/search.cpp
     src/notehistory.h src/notehistory.cpp
+    src/exporter.h src/exporter.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp
     src/colorscheme.h src/colorscheme.cpp
@@ -34,6 +35,8 @@ qt_add_resources(muistio "muistio_qml"
         qml/SearchPanel.qml
         qml/MovePicker.qml
         qml/HistoryDialog.qml
+        qml/Segmented.qml
+        qml/ExportDialog.qml
         qml/Theme.qml
         qml/Icon.qml
         qml/IconButton.qml

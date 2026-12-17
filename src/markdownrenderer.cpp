@@ -33,6 +33,26 @@ QColor alpha(QColor c, int a)
     return c;
 }
 
+// light colours for printing (in the spirit of Tokyo Night Light)
+void loadLightColors()
+{
+    fg = QColor("#343b58");
+    fgDim = QColor("#4c505e");
+    muted = QColor("#8990a8");
+    blue = QColor("#2e5cb8");
+    cyan = QColor("#0f6b8a");
+    purple = QColor("#6a4caf");
+    green = QColor("#3f6d2a");
+    orange = QColor("#a0521c");
+    yellow = QColor("#8f5e15");
+    surface = QColor("#eef0f6");
+    codeBg = QColor("#f3f4f8");
+    outline = QColor("#c9cddc");
+    boxBorder = QColor("#8990a8");
+    bgColor = QColor("#ffffff");
+    quoteBg = alpha(purple, 18);
+}
+
 void loadColors()
 {
     fg = ColorScheme::color("text", "#c0caf5");
@@ -796,6 +816,8 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         }
         QTextFrameFormat ff;
         ff.setProperty(kEmbedFrame, true);
+        if (m_export)
+            ff.setBackground(surface); // the view draws a card; an export needs its own
         ff.setPadding(14);
         ff.setTopMargin(8);
         ff.setBottomMargin(16);
@@ -973,6 +995,19 @@ void MarkdownRenderer::style(QTextDocument *doc) const
                 tf.setTopMargin(8);
                 tf.setBottomMargin(14);
                 t->setFormat(tf);
+                // an empty paragraph can end up at the start of a cell (e.g. the
+                // separator after a quote right above the table); it makes the
+                // row taller and pushes that cell's text down
+                for (int r = 0; r < t->rows(); ++r)
+                    for (int c = 0; c < t->columns(); ++c) {
+                        const QTextTableCell cell = t->cellAt(r, c);
+                        for (QTextBlock b = doc->findBlock(cell.firstPosition());
+                             b.isValid() && b.length() <= 1 && b.position() + b.length() <= cell.lastPosition();
+                             b = doc->findBlock(cell.firstPosition())) {
+                            QTextCursor dc(b);
+                            dc.deleteChar();
+                        }
+                    }
                 for (int c = 0; c < t->columns(); ++c) {
                     QTextTableCell cell = t->cellAt(0, c);
                     QTextCursor cc = cell.firstCursorPosition();
@@ -1028,8 +1063,10 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         // quotes: no box, just indented; the purple bar is drawn by the view (see quoteRanges)
         if (r.code)
             ff.setBackground(codeBg);
-        ff.setPadding(r.code ? 10 : 2);
-        ff.setLeftMargin(r.code ? 0 : 18);
+        else if (m_export)
+            ff.setBackground(quoteBg); // no view to draw the bar, so tint the quote
+        ff.setPadding(r.code ? 10 : (m_export ? 8 : 2));
+        ff.setLeftMargin(r.code || m_export ? 0 : 18);
         ff.setRightMargin(0);
         ff.setTopMargin(r.code ? 8 : 6);
         ff.setBottomMargin(r.code ? 14 : 12);
@@ -1142,6 +1179,8 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         if (z + 1 < t.size() && t.at(z + 1) == QLatin1Char(' '))
             c.setPosition(b.position() + z + 2, QTextCursor::KeepAnchor);
         c.removeSelectedText();
+        if (m_export)
+            continue; // no fold arrows on paper
         QTextImageFormat chev;
         chev.setName(chevronUrl(folded));
         chev.setWidth(18);
@@ -1212,6 +1251,37 @@ void MarkdownRenderer::render()
     doc->setMarkdown(preprocess(m_markdown), QTextDocument::MarkdownDialectGitHub);
     style(doc);
     emit rendered();
+}
+
+void MarkdownRenderer::renderExport(QTextDocument *doc, bool light)
+{
+    const bool wasExport = m_export;
+    const QStringList folded = m_folded;
+    m_export = true;
+    m_folded.clear(); // everything shows in an export
+    light ? loadLightColors() : loadColors();
+    doc->setMarkdown(preprocess(m_markdown), QTextDocument::MarkdownDialectGitHub);
+    style(doc);
+    QTextFrameFormat root = doc->rootFrame()->frameFormat();
+    root.setBackground(bgColor);
+    doc->rootFrame()->setFrameFormat(root);
+    m_folded = folded;
+    m_export = wasExport;
+    loadColors(); // back to the app's colours for the views
+}
+
+QColor MarkdownRenderer::exportBackground(bool light)
+{
+    if (light)
+        return QColor("#ffffff");
+    return ColorScheme::color("bg", "#1a1b26");
+}
+
+QColor MarkdownRenderer::exportText(bool light)
+{
+    if (light)
+        return QColor("#343b58");
+    return ColorScheme::color("text", "#c0caf5");
 }
 
 int MarkdownRenderer::taskIndexAt(int pos) const

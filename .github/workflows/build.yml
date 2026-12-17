@@ -40,7 +40,8 @@ jobs:
           sudo apt-get install -y build-essential cmake qt6-base-dev qt6-base-private-dev qt6-declarative-dev libgl-dev \
             qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-shapes \
             qml6-module-qtquick-dialogs qml6-module-qtquick-templates qml6-module-qtquick-window \
-            qml6-module-qtqml-workerscript
+            qml6-module-qtqml-workerscript \
+            qml6-module-qt-labs-folderlistmodel
 
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON

@@ -29,6 +29,9 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   attachments folder and embedded.
 - Autosave, and reloading when a note changes on disk.
 - Open any Markdown file from your file manager or the command line, even outside the notes folder.
+- **Word count, reading time and word goals**: the chip in the corner shows words and reading time
+  (the selection's words while you select). Click it for characters and to set a word goal for the
+  note, shown as a progress ring that turns green when you get there.
 
 ### Linking
 - `[[Wiki links]]` with aliases (`[[Note|text]]`) and headings (`[[Note#Heading]]`), with
@@ -46,6 +49,9 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 - **Drag notes and folders** onto another folder to move them, or use *Move to…* in the right-click
   menu. Links to and from moved notes are updated: `[[Folder/Note]]` paths, relative Markdown links
   and images, including the ones inside the moved notes. Renaming a folder updates links too.
+- **Export** (Ctrl+Shift+S) a note as **PDF** (A4 or Letter, with page numbers) or a single
+  self-contained **HTML** file, looking like the reading view: in Muistio's colours, or light for
+  printing. Embedded notes and pictures come along; front matter is left out.
 - **Note history** (Ctrl+Shift+H): earlier versions of each note, with what changed since and one
   click to restore. A version is kept every few minutes while you edit, and always before bigger
   changes (replacing across notes, link updates, restoring, edits made outside Muistio). History is
@@ -103,7 +109,7 @@ sudo pacman -S --needed base-devel cmake qt6-base qt6-declarative
 sudo apt install build-essential cmake qt6-base-dev qt6-base-private-dev qt6-declarative-dev libgl-dev \
   qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-shapes \
   qml6-module-qtquick-dialogs qml6-module-qtquick-templates qml6-module-qtquick-window \
-  qml6-module-qtqml-workerscript
+  qml6-module-qtqml-workerscript qml6-module-qt-labs-folderlistmodel
 ```
 
 **Fedora**
@@ -176,6 +182,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 | Ctrl+F / Ctrl+H | Find / replace in note |
 | Ctrl+Shift+F | Search all notes |
 | Ctrl+Shift+H | Note history |
+| Ctrl+Shift+S | Export as PDF or HTML |
 | Ctrl+E | Switch between editing and the reading view |
 | Ctrl+Shift+E | Split view |
 | Ctrl+G | Graph view |

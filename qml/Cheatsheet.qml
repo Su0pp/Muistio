@@ -76,6 +76,7 @@ Popup {
         { keys: "Ctrl+F", what: qsTr("Find in note") },
         { keys: "Ctrl+H", what: qsTr("Replace in note") },
         { keys: "Ctrl+Shift+H", what: qsTr("Note history") },
+        { keys: "Ctrl+Shift+S", what: qsTr("Export as PDF or HTML") },
         { keys: "Ctrl+Shift+F", what: qsTr("Search all notes (tag: path: file: filters)") },
         { keys: "Ctrl+G", what: qsTr("Graph view") },
         { group: qsTr("Tabs & view") },

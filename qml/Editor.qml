@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 import Muistio
 
 Item {
@@ -13,6 +14,27 @@ Item {
     property bool sidebarShown: true
     property int words: 0
     property int chars: 0
+    property int charsNoSpaces: 0
+    property real minutes: 0
+    property int selectedWords: 0
+    // word goal for this note (0 = none), kept in settings so the note itself stays untouched
+    property int wordGoal: 0
+    function goalKey() {
+        return NoteStore.isInside(path) ? "goals/" + path.substring(NoteStore.rootPath.length + 1)
+                                        : "goalsOutside/" + encodeURIComponent(path)
+    }
+    function loadGoal() { wordGoal = path === "" || path === "graph:" ? 0 : Number(NoteStore.setting(goalKey(), 0)) || 0 }
+    function setGoal(n) {
+        wordGoal = Math.max(0, Math.round(n))
+        NoteStore.setSetting(goalKey(), wordGoal)
+    }
+    function readingTime(m) {
+        if (m <= 0) return qsTr("0 min read")
+        if (m < 1) return qsTr("< 1 min read")
+        if (m < 60) return qsTr("%1 min read").arg(Math.round(m))
+        const h = Math.floor(m / 60), r = Math.round(m % 60)
+        return r === 0 ? qsTr("%1 h read").arg(h) : qsTr("%1 h %2 min read").arg(h).arg(r)
+    }
     property var cursorMemory: ({})
     property var scrollMemory: ({})
     property bool graphActive: false
@@ -439,9 +461,15 @@ Item {
     }
 
     function updateStats() {
-        const m = area.text.match(/\S+/g)
-        words = m ? m.length : 0
-        chars = area.length
+        const st = NoteStore.textStats(area.text)
+        words = st.words
+        chars = st.chars
+        charsNoSpaces = st.charsNoSpaces
+        minutes = st.minutes
+        updateSelectionStats()
+    }
+    function updateSelectionStats() {
+        selectedWords = area.selectedText.length > 0 ? NoteStore.textStats(area.selectedText).words : 0
     }
 
     function commitTitle() {
@@ -453,10 +481,14 @@ Item {
             title.text = current
     }
 
-    onPathChanged: title.text = path === "" ? "" : NoteStore.baseName(path)
+    onPathChanged: {
+        title.text = path === "" ? "" : NoteStore.baseName(path)
+        loadGoal()
+    }
 
     Timer { id: saveTimer; interval: 700; onTriggered: ed.save() }
     Timer { id: statsTimer; interval: 250; onTriggered: ed.updateStats() }
+    Timer { id: selectionStatsTimer; interval: 120; onTriggered: ed.updateSelectionStats() }
     Timer { id: previewTimer; interval: 220; onTriggered: ed.previewText = area.text }
 
     Connections {
@@ -592,6 +624,7 @@ Item {
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: ed.focusTitle() }
         MAction { text: qsTr("Move to…"); iconName: "folderMove"; hidden: !NoteStore.isInside(ed.path); onTriggered: ed.appShortcut("move") }
         MAction { text: qsTr("Note history"); iconName: "history"; onTriggered: ed.appShortcut("history") }
+        MAction { text: qsTr("Export…"); iconName: "export"; onTriggered: ed.appShortcut("export") }
         MAction { text: qsTr("Collapse all headings"); iconName: "foldAll"; onTriggered: ed.foldAll() }
         MAction { text: qsTr("Expand all headings"); iconName: "chevronDown"; hidden: ed.folded.length === 0; onTriggered: ed.unfoldAll() }
         MAction { text: qsTr("Formatting cheatsheet"); iconName: "help"; onTriggered: ed.showCheatsheet() }
@@ -700,6 +733,7 @@ Item {
 
         TextArea {
             id: area
+            onSelectedTextChanged: selectionStatsTimer.restart()
             // Sized and centred directly instead of via padding: Qt 6.4's
             // TextEdit drops glyphs/lines when large paddings are used.
             x: ed.sidePad
@@ -1474,25 +1508,179 @@ Item {
         }
     }
 
-    // stats chip
+    // stats chip: words, reading time and the word goal; click for more
     Rectangle {
+        id: statsChip
         visible: ed.showNote && ed.width > 520 && Prefs.showWordCount
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 14
-        height: 28
-        width: statsText.implicitWidth + 24
-        radius: 14
-        color: Theme.surface
-        opacity: area.activeFocus && ed.dirty ? 0.35 : 0.9
+        height: 30
+        width: statsRow.implicitWidth + 24
+        radius: statsMouse.pressed ? 10 : 15
+        color: statsMouse.containsMouse || statsCard.visible ? Theme.surfaceHi2 : Theme.surface
+        opacity: area.activeFocus && ed.dirty && !statsMouse.containsMouse ? 0.4 : 0.92
         Behavior on opacity { NumberAnimation { duration: 300 } }
-        Text {
-            id: statsText
+        Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+        Behavior on width { NumberAnimation { duration: Theme.fast } }
+
+        readonly property real progress: ed.wordGoal > 0 ? Math.min(1, ed.words / ed.wordGoal) : 0
+        readonly property bool reached: ed.wordGoal > 0 && ed.words >= ed.wordGoal
+
+        Row {
+            id: statsRow
             anchors.centerIn: parent
-            text: (ed.words === 1 ? qsTr("1 word") : qsTr("%1 words").arg(ed.words))
-                  + "  ·  " + qsTr("%1 characters").arg(ed.chars)
-            color: Theme.muted
-            font.pixelSize: 12
+            spacing: 8
+            // goal ring
+            Item {
+                visible: ed.wordGoal > 0
+                width: 16
+                height: 16
+                anchors.verticalCenter: parent.verticalCenter
+                Shape {
+                    anchors.fill: parent
+                    layer.enabled: true
+                    layer.samples: 4
+                    ShapePath {
+                        strokeColor: Theme.outline
+                        strokeWidth: 2.5
+                        fillColor: "transparent"
+                        PathAngleArc { centerX: 8; centerY: 8; radiusX: 6.5; radiusY: 6.5; startAngle: 0; sweepAngle: 360 }
+                    }
+                    ShapePath {
+                        strokeColor: statsChip.reached ? Theme.green : Theme.blue
+                        strokeWidth: 2.5
+                        capStyle: ShapePath.RoundCap
+                        fillColor: "transparent"
+                        PathAngleArc {
+                            centerX: 8; centerY: 8; radiusX: 6.5; radiusY: 6.5
+                            startAngle: -90
+                            sweepAngle: Math.max(0.01, 360 * statsChip.progress)
+                            Behavior on sweepAngle { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+                        }
+                    }
+                }
+            }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                text: {
+                    if (ed.selectedWords > 0)
+                        return qsTr("%1 of %2 words").arg(ed.selectedWords).arg(ed.words)
+                    const w = ed.wordGoal > 0 ? qsTr("%1 / %2 words").arg(ed.words).arg(ed.wordGoal)
+                                              : (ed.words === 1 ? qsTr("1 word") : qsTr("%1 words").arg(ed.words))
+                    return w + "  ·  " + ed.readingTime(ed.minutes)
+                }
+                color: statsChip.reached ? Theme.green : Theme.muted
+                font.pixelSize: 12
+            }
+        }
+        MouseArea {
+            id: statsMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: statsCard.visible ? statsCard.close() : statsCard.open()
+        }
+    }
+
+    // more stats and the word goal
+    Popup {
+        id: statsCard
+        parent: ed
+        x: ed.width - width - 14
+        y: statsChip.y - height - 8
+        width: 330
+        padding: 18
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 }
+                NumberAnimation { property: "scale"; from: 0.92; to: 1; duration: 240; easing.type: Easing.OutBack }
+            }
+        }
+        exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 90 } }
+        background: Rectangle { color: Theme.surfaceHi; radius: Theme.radiusL; border.color: Theme.outline; border.width: 1 }
+        onOpened: goalField.text = ed.wordGoal > 0 ? String(ed.wordGoal) : ""
+
+        contentItem: Column {
+            spacing: 12
+            Grid {
+                columns: 2
+                columnSpacing: 16
+                rowSpacing: 6
+                Repeater {
+                    model: [
+                        qsTr("Words"), ed.words.toLocaleString(Qt.locale(), "f", 0),
+                        qsTr("Characters"), ed.chars.toLocaleString(Qt.locale(), "f", 0),
+                        qsTr("Without spaces"), ed.charsNoSpaces.toLocaleString(Qt.locale(), "f", 0),
+                        qsTr("Reading time"), ed.readingTime(ed.minutes).replace(/ read$/, "")
+                    ]
+                    delegate: Text {
+                        required property var modelData
+                        required property int index
+                        text: modelData
+                        color: index % 2 === 0 ? Theme.muted : Theme.fg
+                        font.pixelSize: 13
+                    }
+                }
+            }
+            Rectangle { width: parent.width; height: 1; color: Theme.outlineDim }
+            Text {
+                text: qsTr("Word goal")
+                color: Theme.fg
+                font.pixelSize: 14
+                font.weight: Font.Medium
+            }
+            Row {
+                spacing: 6
+                Rectangle {
+                    width: 88
+                    height: 34
+                    radius: goalField.activeFocus ? 10 : 17
+                    color: Theme.bg
+                    border.width: 1.5
+                    border.color: goalField.activeFocus ? Theme.blue : "transparent"
+                    Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+                    TextField {
+                        id: goalField
+                        anchors.fill: parent
+                        leftPadding: 14
+                        rightPadding: 10
+                        placeholderText: qsTr("None")
+                        placeholderTextColor: Theme.muted
+                        color: Theme.fg
+                        font.pixelSize: 13
+                        background: null
+                        validator: IntValidator { bottom: 0; top: 1000000 }
+                        inputMethodHints: Qt.ImhDigitsOnly
+                        onAccepted: { ed.setGoal(Number(text) || 0); statsCard.close() }
+                        onActiveFocusChanged: if (!activeFocus && statsCard.visible) ed.setGoal(Number(text) || 0)
+                    }
+                }
+                Repeater {
+                    model: [500, 1000, 2000]
+                    delegate: TextButton {
+                        required property var modelData
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: modelData.toLocaleString(Qt.locale(), "f", 0)
+                        onClicked: { ed.setGoal(modelData); goalField.text = String(modelData) }
+                    }
+                }
+            }
+            Text {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: ed.wordGoal <= 0 ? qsTr("Set a goal to see your progress as a ring in the corner.")
+                    : ed.words >= ed.wordGoal ? qsTr("Goal reached. ✓")
+                    : qsTr("%1 words to go.").arg((ed.wordGoal - ed.words).toLocaleString(Qt.locale(), "f", 0))
+                color: ed.wordGoal > 0 && ed.words >= ed.wordGoal ? Theme.green : Theme.muted
+                font.pixelSize: 12
+            }
+            TextButton {
+                visible: ed.wordGoal > 0
+                text: qsTr("Remove goal")
+                onClicked: { ed.setGoal(0); goalField.text = "" }
+            }
         }
     }
 

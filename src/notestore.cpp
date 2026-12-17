@@ -1280,6 +1280,36 @@ bool NoteStore::restoreVersion(const QString &path, const QString &id)
     return true;
 }
 
+QVariantMap NoteStore::textStats(const QString &text) const
+{
+    QStringView body(text);
+    if (body.startsWith(QLatin1String("---\n")) || body.startsWith(QLatin1String("---\r\n"))) {
+        const int end = int(body.indexOf(QLatin1String("\n---"), 3));
+        if (end > 0) {
+            const int nl = int(body.indexOf(QLatin1Char('\n'), end + 4));
+            body = nl < 0 ? QStringView() : body.mid(nl + 1);
+        }
+    }
+    int words = 0, noSpaces = 0;
+    bool inWord = false, wordHasText = false;
+    for (const QChar c : body) {
+        if (c.isSpace()) {
+            if (inWord && wordHasText)
+                ++words;
+            inWord = wordHasText = false;
+            continue;
+        }
+        ++noSpaces;
+        inWord = true;
+        if (c.isLetterOrNumber())
+            wordHasText = true;
+    }
+    if (inWord && wordHasText)
+        ++words;
+    return {{"words", words}, {"chars", int(body.size())}, {"charsNoSpaces", noSpaces},
+            {"minutes", words / 230.0}};
+}
+
 void NoteStore::copyText(const QString &text) const
 {
     QGuiApplication::clipboard()->setText(text);

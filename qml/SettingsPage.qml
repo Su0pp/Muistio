@@ -258,7 +258,7 @@ Popup {
                     }
                     SettingRow {
                         title: qsTr("Word count")
-                        subtitle: qsTr("The words · characters chip in the corner")
+                        subtitle: qsTr("Words, reading time and word goal in the corner")
                         MSwitch { checked: Prefs.showWordCount; onToggled: Prefs.showWordCount = !Prefs.showWordCount }
                     }
                 }

@@ -34,3 +34,5 @@ TextButton 1.0 TextButton.qml
 SearchPanel 1.0 SearchPanel.qml
 MovePicker 1.0 MovePicker.qml
 HistoryDialog 1.0 HistoryDialog.qml
+Segmented 1.0 Segmented.qml
+ExportDialog 1.0 ExportDialog.qml

@@ -106,6 +106,10 @@ public:
     // puts an older version back (the current text is kept in history first)
     Q_INVOKABLE bool restoreVersion(const QString &path, const QString &id);
     Q_INVOKABLE void copyText(const QString &text) const;
+    // {words, chars, charsNoSpaces, minutes}: words are runs of text with a
+    // letter or digit in them (so "-", "#" and "[ ]" don't count); front
+    // matter is left out; reading time at 230 words a minute
+    Q_INVOKABLE QVariantMap textStats(const QString &text) const;
     Q_INVOKABLE bool ensureDir(const QString &path) const { return QDir().mkpath(path); }
     Q_INVOKABLE bool canUndoReplace() const { return !m_replaceBackup.isEmpty(); }
     Q_INVOKABLE QVariantList recentNotes() const;

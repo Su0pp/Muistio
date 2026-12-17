@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QObject>
 #include <QPointer>
 #include <QQuickTextDocument>
@@ -53,6 +54,13 @@ public:
     Q_INVOKABLE QVariantList embedRanges() const { return m_embedRanges; }
     Q_INVOKABLE void refresh() { render(); }
 
+    // For export: renders `markdown` into a standalone document with nothing
+    // folded, no fold arrows, and backgrounds on quotes and embeds (which the
+    // views draw as overlays). `light` uses colours meant for printing.
+    void renderExport(QTextDocument *doc, bool light);
+    static QColor exportBackground(bool light);
+    static QColor exportText(bool light);
+
 signals:
     void textDocumentChanged();
     void markdownChanged();
@@ -77,6 +85,7 @@ private:
     QString m_notePath;
     int m_baseSize = 16;
     qreal m_width = 600;
+    bool m_export = false;
     QTimer m_timer;
     QStringList m_folded;
     bool m_strict = false;
