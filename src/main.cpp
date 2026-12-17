@@ -5,6 +5,7 @@
 #include <QSurfaceFormat>
 
 #include "markdownhighlighter.h"
+#include "markdownrenderer.h"
 #include "notestore.h"
 
 int main(int argc, char *argv[])
@@ -26,6 +27,8 @@ int main(int argc, char *argv[])
     NoteStore store;
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteStore", &store);
     qmlRegisterType<MarkdownHighlighter>("Muistio", 1, 0, "MarkdownHighlighter");
+    MarkdownRenderer::setStore(&store);
+    qmlRegisterType<MarkdownRenderer>("Muistio", 1, 0, "MarkdownRenderer");
 
     QQmlApplicationEngine engine;
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));

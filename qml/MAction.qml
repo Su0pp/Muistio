@@ -5,4 +5,5 @@ import QtQuick.Controls
 Action {
     property string iconName
     property bool danger: false
+    property bool hidden: false
 }

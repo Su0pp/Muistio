@@ -18,6 +18,8 @@ class NoteStore : public QAbstractListModel
     Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootPathChanged)
     Q_PROPERTY(int noteCount READ noteCount NOTIFY noteCountChanged)
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
+    Q_PROPERTY(QVariantList pinned READ pinned NOTIFY pinnedChanged)
+    Q_PROPERTY(QString dailyFolder READ dailyFolder NOTIFY dailyFolderChanged)
 
 public:
     enum Roles {
@@ -26,7 +28,8 @@ public:
         IsDirRole,
         DepthRole,
         ExpandedRole,
-        HasChildrenRole
+        HasChildrenRole,
+        SnippetRole
     };
 
     explicit NoteStore(QObject *parent = nullptr);
@@ -59,6 +62,45 @@ public:
     Q_INVOKABLE void setOpenNote(const QString &path);
     Q_INVOKABLE void showInFileManager(const QString &path);
 
+    // links & tasks
+    Q_INVOKABLE QString resolveWikiLink(const QString &target, const QString &fromPath = {}) const;
+    Q_INVOKABLE QString resolveRelative(const QString &link, const QString &fromPath) const;
+    Q_INVOKABLE QString findFile(const QString &name, const QString &fromPath = {}) const;
+    Q_INVOKABLE QString createNamedNote(const QString &name, const QString &where = {});
+    Q_INVOKABLE int taskCharPos(const QString &text, int ordinal) const;
+    Q_INVOKABLE QString linkAt(const QString &text, int pos) const;
+    Q_INVOKABLE bool isInside(const QString &path) const { return insideRoot(path); }
+
+    // index-backed queries
+    Q_INVOKABLE QVariantList backlinks(const QString &path) const;
+    Q_INVOKABLE QVariantList outgoingLinks(const QString &path) const;
+    Q_INVOKABLE QVariantList unlinkedMentions(const QString &path) const;
+    Q_INVOKABLE QVariantList searchNotes(const QString &query, int limit = 30) const;
+    Q_INVOKABLE QVariantList recentNotes() const;
+    Q_INVOKABLE void addRecent(const QString &path);
+    // tags
+    Q_INVOKABLE QVariantList allTags() const;
+    Q_INVOKABLE QStringList tagsOf(const QString &path) const;
+    Q_INVOKABLE QString tagAt(const QString &text, int pos) const;
+
+    // pins
+    QVariantList pinned() const;
+    Q_INVOKABLE bool isPinned(const QString &path) const;
+    Q_INVOKABLE void togglePin(const QString &path);
+
+    // outline: [{level, text, pos}]
+    Q_INVOKABLE QVariantList outline(const QString &text) const;
+
+    // daily notes
+    QString dailyFolder() const;
+    Q_INVOKABLE QString dailyNotePath(const QString &isoDate) const;
+    Q_INVOKABLE QString openDailyNote(const QString &isoDate);
+    Q_INVOKABLE QVariantList dailyNoteDays(int year, int month) const;
+    Q_INVOKABLE QString adjacentDailyNote(const QString &path, int direction) const;
+    Q_INVOKABLE bool isDailyNote(const QString &path) const;
+
+    Q_INVOKABLE QString linkTextFor(const QString &path, const QString &fromPath) const;
+
     Q_INVOKABLE QVariant setting(const QString &key, const QVariant &def = {}) const;
     Q_INVOKABLE void setSetting(const QString &key, const QVariant &value);
 
@@ -70,6 +112,10 @@ signals:
     void pathMoved(const QString &oldPath, const QString &newPath);
     void pathRemoved(const QString &path);
     void noteChangedOnDisk(const QString &path);
+    void indexChanged();
+    void pinnedChanged();
+    void dailyFolderChanged();
+    void aboutToModifyFiles();
 
 private:
     struct Node {
@@ -79,12 +125,32 @@ private:
         int depth = 0;
         bool expanded = false;
         bool hasChildren = false;
+        QString snippet;
         bool operator==(const Node &o) const
         {
             return path == o.path && name == o.name && isDir == o.isDir && depth == o.depth
-                && expanded == o.expanded && hasChildren == o.hasChildren;
+                && expanded == o.expanded && hasChildren == o.hasChildren && snippet == o.snippet;
         }
     };
+
+    struct NoteInfo {
+        QString path;
+        QString name;
+        qint64 mtime = 0;
+        QString text;
+        QStringList links; // raw targets: wiki names, or "md:" + relative path
+        QStringList tags;  // without '#', original case
+    };
+
+    static QStringList parseTags(const QString &text);
+    void movePinned(const QString &oldPath, const QString &newPath);
+    void removePinned(const QString &path);
+
+    static QStringList parseLinks(const QString &text);
+    QString resolveRaw(const QString &raw, const QString &fromPath) const;
+    void indexFile(const QString &path, qint64 mtime, const QString &text);
+    QString snippetFor(const QString &text, const QString &needle) const;
+    int updateLinksAfterRename(const QString &oldPath, const QString &newPath);
 
     void rebuild();
     bool walk(const QString &dirPath, int depth, QVector<Node> &out) const;
@@ -105,6 +171,9 @@ private:
     int m_noteCount = 0;
     QVector<Node> m_nodes;
     QSet<QString> m_expanded;
+    QHash<QString, QStringList> m_nameIndex;
+    QHash<QString, NoteInfo> m_notes;
+    QTimer m_indexSignal; // lower-case base name -> note paths
     QHash<QString, QString> m_lastKnown; // path -> content we last read or wrote
     QFileSystemWatcher m_watcher;
     QTimer m_rebuildTimer;

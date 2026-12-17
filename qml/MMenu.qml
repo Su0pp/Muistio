@@ -28,7 +28,9 @@ Menu {
 
     delegate: MenuItem {
         id: item
-        implicitHeight: 40
+        readonly property bool hiddenItem: item.action && item.action.hidden === true
+        visible: !hiddenItem
+        implicitHeight: hiddenItem ? 0 : 40
         leftPadding: 12
         rightPadding: 16
         readonly property string iconKey: item.action && item.action.iconName !== undefined ? item.action.iconName : ""

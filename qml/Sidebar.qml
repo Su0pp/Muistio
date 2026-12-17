@@ -8,11 +8,25 @@ Item {
 
     property string selectedPath: ""
     property string renamingPath: ""
+    property string view: "files"   // "files" | "tags"
+    property var tags: []
 
     signal openNote(string path)
     signal requestNewNote(string where)
     signal requestNewFolder(string where)
     signal requestDelete(string path)
+    signal requestCalendar(Item anchor)
+
+    function showTag(tag) {
+        view = "files"
+        search.text = "tag:" + tag
+    }
+    function refreshTags() { if (view === "tags") tags = NoteStore.allTags() }
+    onViewChanged: refreshTags()
+    Connections {
+        target: NoteStore
+        function onIndexChanged() { side.refreshTags() }
+    }
 
     function focusSearch() {
         search.forceActiveFocus()
@@ -69,6 +83,7 @@ Item {
                 leftPadding: 46
                 rightPadding: 44
                 placeholderText: qsTr("Search notes")
+                persistentSelection: true
                 placeholderTextColor: Theme.muted
                 color: Theme.fg
                 selectionColor: Theme.selectionStrong
@@ -84,6 +99,7 @@ Item {
                         if (item && !item.isDir) { side.openNote(item.path); break }
                     }
                 }
+                TextMenuArea {}
             }
 
             IconButton {
@@ -115,6 +131,183 @@ Item {
                 tooltip: qsTr("New folder (Ctrl+Shift+N)")
                 onClicked: side.requestNewFolder(side.selectedPath)
             }
+            FilledButton {
+                id: calButton
+                tonal: true
+                icon: "calendar"
+                tooltip: qsTr("Daily notes")
+                onClicked: side.requestCalendar(calButton)
+            }
+        }
+
+        // Files | Tags
+        Row {
+            Layout.fillWidth: true
+            spacing: 2
+            Repeater {
+                model: [ { key: "files", text: qsTr("Files"), icon: "files" },
+                         { key: "tags", text: qsTr("Tags"), icon: "tag" } ]
+                delegate: Item {
+                    id: seg
+                    required property var modelData
+                    readonly property bool active: side.view === modelData.key
+                    width: (parent.width - 2) / 2
+                    height: 34
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: seg.active ? height / 2 : (segMouse.pressed ? 6 : 10)
+                        color: seg.active ? Theme.selection : segMouse.containsMouse ? Theme.surfaceHi : Theme.surface
+                        Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+                        Behavior on color { ColorAnimation { duration: Theme.fast } }
+                    }
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 6
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: seg.modelData.icon; size: 15; color: seg.active ? Theme.blue : Theme.muted }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: seg.modelData.text
+                            color: seg.active ? Theme.fg : Theme.fgDim
+                            font.pixelSize: 13
+                            font.weight: seg.active ? Font.DemiBold : Font.Normal
+                        }
+                    }
+                    MouseArea {
+                        id: segMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: side.view = seg.modelData.key
+                    }
+                }
+            }
+        }
+
+        // pinned notes
+        Column {
+            Layout.fillWidth: true
+            visible: side.view === "files" && NoteStore.filter === "" && NoteStore.pinned.length > 0
+            spacing: 2
+            Text {
+                leftPadding: 12
+                bottomPadding: 2
+                text: qsTr("Pinned")
+                color: Theme.muted
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+            }
+            Repeater {
+                model: NoteStore.pinned
+                delegate: Item {
+                    id: pin
+                    required property var modelData
+                    readonly property bool selected: side.selectedPath === modelData.path
+                    width: parent.width - 6
+                    height: 34
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: pinMouse.pressed ? Theme.radiusPressed : height / 2
+                        color: pin.selected ? Theme.selection : pinMouse.containsMouse ? Theme.surface : "transparent"
+                        Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+                    }
+                    Row {
+                        x: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 10
+                        Icon { anchors.verticalCenter: parent.verticalCenter; name: "pin"; size: 16; color: Theme.orange }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: pin.modelData.name
+                            color: pin.selected ? Theme.fg : Theme.fgDim
+                            font.pixelSize: 14
+                            elide: Text.ElideRight
+                            width: Math.min(implicitWidth, pin.width - 50)
+                        }
+                    }
+                    MouseArea {
+                        id: pinMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: (mouse) => {
+                            if (mouse.button === Qt.RightButton) {
+                                noteMenu.targetPath = pin.modelData.path
+                                noteMenu.popup()
+                            } else {
+                                side.reveal(pin.modelData.path)
+                                side.selectedPath = pin.modelData.path
+                                side.openNote(pin.modelData.path)
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle { width: parent.width - 18; x: 12; height: 1; color: Theme.outline; opacity: 0.6 }
+        }
+
+        // tags view
+        ListView {
+            id: tagList
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: side.view === "tags"
+            clip: true
+            spacing: 2
+            model: side.tags
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ThinScrollBar {}
+            Text {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                visible: tagList.count === 0
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: qsTr("No tags yet. Add #tags to notes, or tags: in front matter.")
+                color: Theme.muted
+                font.pixelSize: 13
+            }
+            delegate: Item {
+                id: tagRow
+                required property var modelData
+                readonly property bool active: NoteStore.filter.toLowerCase() === ("tag:" + modelData.tag).toLowerCase()
+                width: ListView.view.width - 6
+                height: 36
+                Rectangle {
+                    anchors.fill: parent
+                    radius: tagMouse.pressed ? Theme.radiusPressed : height / 2
+                    color: tagRow.active ? Theme.selection : tagMouse.containsMouse ? Theme.surface : "transparent"
+                    Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+                }
+                Row {
+                    x: 12 + tagRow.modelData.depth * 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+                    Icon { anchors.verticalCenter: parent.verticalCenter; name: "tag"; size: 15; color: Theme.cyan }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: tagRow.modelData.name
+                        color: tagRow.active ? Theme.fg : Theme.fgDim
+                        font.pixelSize: 14
+                    }
+                }
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 20
+                    width: Math.max(22, countLabel.implicitWidth + 12)
+                    radius: 10
+                    color: Theme.surfaceHi2
+                    Text { id: countLabel; anchors.centerIn: parent; text: tagRow.modelData.count; color: Theme.fgDim; font.pixelSize: 11 }
+                }
+                MouseArea {
+                    id: tagMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: side.showTag(tagRow.modelData.tag)
+                }
+            }
         }
 
         // ---------------------------------------------------------- tree
@@ -122,6 +315,7 @@ Item {
             id: list
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: side.view === "files"
             clip: true
             model: NoteStore
             spacing: 2
@@ -146,7 +340,8 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 visible: list.count === 0
-                text: NoteStore.filter !== "" ? qsTr("No notes match “%1”").arg(NoteStore.filter)
+                text: NoteStore.filter.startsWith("tag:") ? qsTr("No notes tagged #%1").arg(NoteStore.filter.substring(4))
+                    : NoteStore.filter !== "" ? qsTr("No notes match “%1”").arg(NoteStore.filter)
                                               : qsTr("No notes yet")
                 color: Theme.muted
                 font.pixelSize: 13
@@ -161,12 +356,13 @@ Item {
                 required property int depth
                 required property bool expanded
                 required property bool hasChildren
+                required property string snippet
 
                 readonly property bool selected: side.selectedPath === path
                 readonly property bool renaming: side.renamingPath === path
 
                 width: ListView.view.width - 6
-                height: 38
+                height: snippet !== "" ? 56 : 38
 
                 function activate() {
                     side.selectedPath = path
@@ -211,15 +407,27 @@ Item {
                         color: row.isDir ? Theme.blue : row.selected ? Theme.blue : Theme.muted
                     }
 
-                    Text {
+                    Column {
                         Layout.fillWidth: true
                         Layout.leftMargin: 4
                         visible: !row.renaming
-                        text: row.name
-                        elide: Text.ElideRight
-                        color: row.selected ? Theme.fg : Theme.fgDim
-                        font.pixelSize: 14
-                        font.weight: row.selected ? Font.Medium : Font.Normal
+                        spacing: 2
+                        Text {
+                            width: parent.width
+                            text: row.name
+                            elide: Text.ElideRight
+                            color: row.selected ? Theme.fg : Theme.fgDim
+                            font.pixelSize: 14
+                            font.weight: row.selected ? Font.Medium : Font.Normal
+                        }
+                        Text {
+                            visible: row.snippet !== ""
+                            width: parent.width
+                            text: row.snippet
+                            elide: Text.ElideRight
+                            color: Theme.muted
+                            font.pixelSize: 11
+                        }
                     }
 
                     TextField {
@@ -325,6 +533,11 @@ Item {
     MMenu {
         id: noteMenu
         property string targetPath
+        MAction {
+            text: (NoteStore.pinned, NoteStore.isPinned(noteMenu.targetPath)) ? qsTr("Unpin") : qsTr("Pin")
+            iconName: "pin"
+            onTriggered: NoteStore.togglePin(noteMenu.targetPath)
+        }
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: side.renamingPath = noteMenu.targetPath }
         MAction { text: qsTr("Show in file manager"); iconName: "external"; onTriggered: NoteStore.showInFileManager(noteMenu.targetPath) }
         MenuSeparator {

@@ -11,3 +11,13 @@ EmptyState 1.0 EmptyState.qml
 ConfirmDialog 1.0 ConfirmDialog.qml
 Snackbar 1.0 Snackbar.qml
 MAction 1.0 MAction.qml
+Preview 1.0 Preview.qml
+ModeSwitch 1.0 ModeSwitch.qml
+EditMenu 1.0 EditMenu.qml
+TextMenuArea 1.0 TextMenuArea.qml
+QuickSwitcher 1.0 QuickSwitcher.qml
+LinksPanel 1.0 LinksPanel.qml
+OutlinePanel 1.0 OutlinePanel.qml
+RightPanel 1.0 RightPanel.qml
+CalendarPopup 1.0 CalendarPopup.qml
+CommandPalette 1.0 CommandPalette.qml

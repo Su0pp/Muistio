@@ -1,0 +1,125 @@
+import QtQuick
+import QtQuick.Controls
+import Muistio
+
+// Rendered (reading) view of a note
+Item {
+    id: pv
+    property string markdown
+    property string notePath
+    property real maxTextWidth: 760
+    readonly property real sidePad: Math.max(28, (width - maxTextWidth) / 2)
+    property alias flick: flick
+
+    signal linkActivated(string link)
+    signal toggleTask(int ordinal)
+    signal rendered()
+
+    function focusView() { view.forceActiveFocus() }
+    function headingPositions() { return renderer.headingPositions() }
+    function scrollToHeading(i) {
+        const list = renderer.headingPositions()
+        if (i < 0 || i >= list.length) return
+        const r = view.positionToRectangle(list[i])
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, view.y + r.y - 16))
+    }
+    function headingIndexAtTop() {
+        const list = renderer.headingPositions()
+        const top = view.positionAt(10, flick.contentY - view.y + 40)
+        let idx = -1
+        for (let i = 0; i < list.length; ++i)
+            if (list[i] <= top) idx = i
+        return idx
+    }
+    function plainText() { return view.getText(0, view.length) }
+    function selectRange(start, end) {
+        view.select(start, end)
+        const r = view.positionToRectangle(start)
+        const top = view.y + r.y - 60
+        if (top < flick.contentY || top + r.height + 120 > flick.contentY + flick.height)
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, top - flick.height / 3))
+    }
+    function overCheckbox(p) {
+        const pos = view.positionAt(p.x, p.y)
+        if (renderer.taskIndexAt(pos) < 0) return false
+        const bs = renderer.blockStart(pos)
+        const r0 = view.positionToRectangle(bs)
+        const r1 = view.positionToRectangle(bs + 1)
+        return p.x >= r0.x - 4 && p.x <= r1.x + 2 && p.y >= r0.y - 4 && p.y <= r0.y + r0.height + 4
+    }
+
+    Flickable {
+        id: flick
+        anchors.fill: parent
+        clip: true
+        contentWidth: width
+        contentHeight: view.y + view.height + Math.max(80, height * 0.3)
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ThinScrollBar {}
+
+        TextEdit {
+            id: view
+            x: pv.sidePad
+            y: 8
+            width: flick.width - 2 * pv.sidePad
+            readOnly: true
+            selectByMouse: true
+            persistentSelection: true
+            textFormat: TextEdit.RichText
+            wrapMode: TextEdit.Wrap
+            color: Theme.fg
+            selectionColor: Theme.selectionStrong
+            selectedTextColor: Theme.fg
+            font.pixelSize: 16
+            activeFocusOnPress: true
+
+            onLinkActivated: (link) => pv.linkActivated(link)
+
+            HoverHandler {
+                id: hover
+                cursorShape: view.hoveredLink !== "" || pv.overCheckbox(hover.point.position)
+                             ? Qt.PointingHandCursor : Qt.IBeamCursor
+            }
+
+            // tick checkboxes in the rendered view
+            TapHandler {
+                acceptedButtons: Qt.LeftButton
+                gesturePolicy: TapHandler.DragThreshold
+                onTapped: (point) => {
+                    const p = point.position
+                    const pos = view.positionAt(p.x, p.y)
+                    const idx = renderer.taskIndexAt(pos)
+                    if (idx < 0) return
+                    // the checkbox is the first character of the line
+                    const bs = renderer.blockStart(pos)
+                    const r0 = view.positionToRectangle(bs)
+                    const r1 = view.positionToRectangle(bs + 1)
+                    if (p.x >= r0.x - 4 && p.x <= r1.x + 2 && p.y >= r0.y - 4 && p.y <= r0.y + r0.height + 4)
+                        pv.toggleTask(idx)
+                }
+            }
+
+            TextMenuArea {}
+
+            MarkdownRenderer {
+                id: renderer
+                textDocument: view.textDocument
+                markdown: pv.markdown
+                notePath: pv.notePath
+                baseFontSize: view.font.pixelSize
+                contentWidth: view.width
+                onRendered: pv.rendered()
+            }
+        }
+    }
+
+    Text {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 40
+        visible: pv.markdown.trim() === ""
+        text: qsTr("This note is empty — switch to Edit (Ctrl+E) to write")
+        color: Theme.muted
+        font.pixelSize: 14
+    }
+}
