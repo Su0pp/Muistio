@@ -5,7 +5,12 @@
 #include <QDateTime>
 #include <QLocale>
 #include <QMap>
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
+#include <QImage>
+#include <QJSValue>
+#include <QMimeData>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -494,7 +499,8 @@ QString NoteStore::rename(const QString &path, const QString &newName)
 
     emit aboutToModifyFiles(); // lets the editor flush unsaved text first
     // rewrite [[links]] while the index still knows the old name
-    const int updated = fi.isDir() ? 0 : updateLinksAfterRename(source, target);
+    const bool updateLinks = m_settings.value(QStringLiteral("updateLinks"), true).toBool();
+    const int updated = (fi.isDir() || !updateLinks) ? 0 : updateLinksAfterRename(source, target);
     const bool ok = fi.isDir() ? QDir().rename(source, target) : QFile::rename(source, target);
     if (!ok) {
         emit errorOccurred(tr("Couldn't rename “%1”").arg(fi.fileName()));
@@ -601,7 +607,17 @@ QVariant NoteStore::setting(const QString &key, const QVariant &def) const
 
 void NoteStore::setSetting(const QString &key, const QVariant &value)
 {
-    m_settings.setValue(key, value);
+    // JS arrays arrive as QJSValue, which QSettings can't store
+    QVariant v = value;
+    if (v.userType() == qMetaTypeId<QJSValue>())
+        v = v.value<QJSValue>().toVariant();
+    if (v.typeId() == QMetaType::QVariantList) {
+        QStringList list;
+        for (const QVariant &e : v.toList())
+            list << e.toString();
+        v = list;
+    }
+    m_settings.setValue(key, v);
 }
 
 // ---------------------------------------------------------------- links
@@ -1440,4 +1456,240 @@ QString NoteStore::adjacentDailyNote(const QString &path, int direction) const
         }
     }
     return best;
+}
+
+// ---------------------------------------------------------------- graph
+
+QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, int depth) const
+{
+    QHash<QString, int> index;
+    QVariantList nodes;
+    QVector<QPair<int, int>> edges;
+    QVector<int> degree;
+    QSet<quint64> seenEdges;
+
+    auto nodeFor = [&](const QString &key, const QString &path, const QString &name, bool unresolved) {
+        auto it = index.constFind(key);
+        if (it != index.constEnd())
+            return *it;
+        const int id = nodes.size();
+        index.insert(key, id);
+        nodes << QVariantMap{{"path", path}, {"name", name}, {"unresolved", unresolved},
+                             {"folder", path.isEmpty() ? QString() : relativeFolder(path)}};
+        degree << 0;
+        return id;
+    };
+
+    QStringList paths = m_notes.keys();
+    std::sort(paths.begin(), paths.end());
+    for (const QString &p : std::as_const(paths))
+        nodeFor(p, p, m_notes.value(p).name, false);
+    for (const QString &p : std::as_const(paths)) {
+        const NoteInfo &n = m_notes[p];
+        const int a = index.value(p);
+        for (const QString &raw : n.links) {
+            const QString target = resolveRaw(raw, p);
+            int b;
+            if (target.isEmpty()) {
+                if (!includeUnresolved || raw.startsWith(QLatin1String("md:")))
+                    continue;
+                b = nodeFor(QStringLiteral("?") + raw.toLower(), QString(), raw, true);
+            } else {
+                if (target == p)
+                    continue;
+                b = index.value(target);
+            }
+            const quint64 k = quint64(qMin(a, b)) << 32 | quint64(qMax(a, b));
+            if (seenEdges.contains(k))
+                continue;
+            seenEdges.insert(k);
+            edges.append({a, b});
+            ++degree[a];
+            ++degree[b];
+        }
+    }
+
+    // local graph: keep nodes within `depth` steps of the center note
+    QVector<bool> keep(nodes.size(), center.isEmpty());
+    if (!center.isEmpty() && index.contains(center)) {
+        QVector<QVector<int>> adj(nodes.size());
+        for (const auto &e : std::as_const(edges)) {
+            adj[e.first] << e.second;
+            adj[e.second] << e.first;
+        }
+        QVector<int> dist(nodes.size(), -1);
+        QVector<int> queue{index.value(center)};
+        dist[queue.first()] = 0;
+        for (int qi = 0; qi < queue.size(); ++qi) {
+            const int v = queue[qi];
+            keep[v] = true;
+            if (dist[v] >= depth)
+                continue;
+            for (int w : adj[v])
+                if (dist[w] < 0) {
+                    dist[w] = dist[v] + 1;
+                    queue << w;
+                }
+        }
+    }
+
+    QVector<int> remap(nodes.size(), -1);
+    QVariantList outNodes, outEdges;
+    for (int i = 0; i < nodes.size(); ++i) {
+        if (!keep[i])
+            continue;
+        remap[i] = outNodes.size();
+        QVariantMap m = nodes[i].toMap();
+        m.insert("degree", degree[i]);
+        outNodes << m;
+    }
+    for (const auto &e : std::as_const(edges))
+        if (remap[e.first] >= 0 && remap[e.second] >= 0)
+            outEdges << QVariant(QVariantList{remap[e.first], remap[e.second]});
+    return {{"nodes", outNodes}, {"edges", outEdges}};
+}
+
+// ---------------------------------------------------------------- attachments
+
+QString NoteStore::attachmentFolder() const
+{
+    return m_settings.value(QStringLiteral("attachmentFolder"), QStringLiteral("Attachments")).toString();
+}
+
+QString NoteStore::attachmentDir() const
+{
+    return QDir::cleanPath(m_root + QLatin1Char('/') + attachmentFolder());
+}
+
+QString NoteStore::uniqueFilePath(const QString &dir, const QString &fileName) const
+{
+    const QFileInfo fi(fileName);
+    const QString base = fi.completeBaseName();
+    const QString suffix = fi.suffix().isEmpty() ? QString() : QLatin1Char('.') + fi.suffix();
+    QString p = dir + QLatin1Char('/') + fileName;
+    for (int i = 2; QFileInfo::exists(p); ++i)
+        p = dir + QLatin1Char('/') + base + QLatin1Char(' ') + QString::number(i) + suffix;
+    return p;
+}
+
+QString NoteStore::embedFor(const QString &path) const
+{
+    const QFileInfo fi(path);
+    const QString s = fi.suffix().toLower();
+    if (s == QLatin1String("md") || s == QLatin1String("markdown"))
+        return QStringLiteral("[[%1]]").arg(linkTextFor(path, QString()));
+    static const QSet<QString> images{"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"};
+    return images.contains(s) ? QStringLiteral("![[%1]]").arg(fi.fileName())
+                              : QStringLiteral("[[%1]]").arg(fi.fileName());
+}
+
+QString NoteStore::importFiles(const QVariantList &urls, const QString &notePath)
+{
+    Q_UNUSED(notePath);
+    QStringList embeds;
+    for (const QVariant &v : urls) {
+        const QUrl url = v.toUrl();
+        if (!url.isLocalFile())
+            continue;
+        const QString src = QDir::cleanPath(url.toLocalFile());
+        const QFileInfo fi(src);
+        if (!fi.isFile())
+            continue;
+        QString dest = src;
+        if (!insideRoot(src)) {
+            QDir().mkpath(attachmentDir());
+            dest = uniqueFilePath(attachmentDir(), fi.fileName());
+            if (!QFile::copy(src, dest)) {
+                emit errorOccurred(tr("Couldn't copy “%1”").arg(fi.fileName()));
+                continue;
+            }
+        }
+        embeds << embedFor(dest);
+    }
+    if (!embeds.isEmpty())
+        rebuild();
+    return embeds.join(QLatin1Char('\n'));
+}
+
+QString NoteStore::pasteClipboardAttachment(const QString &notePath)
+{
+    const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+    if (!mime)
+        return {};
+    // files copied in a file manager
+    if (mime->hasUrls()) {
+        QVariantList local;
+        for (const QUrl &u : mime->urls())
+            if (u.isLocalFile())
+                local << u;
+        if (!local.isEmpty() && local.size() == mime->urls().size())
+            return importFiles(local, notePath);
+    }
+    // image data (screenshots, "Copy image" in a browser) when there's no real text
+    if (mime->hasImage()) {
+        const QString text = mime->text().trimmed();
+        if (!text.isEmpty() && !text.startsWith(QLatin1String("http")))
+            return {};
+        const QImage img = qvariant_cast<QImage>(mime->imageData());
+        if (img.isNull())
+            return {};
+        QDir().mkpath(attachmentDir());
+        const QString name = QStringLiteral("Pasted image %1.png")
+                                 .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddHHmmss")));
+        const QString dest = uniqueFilePath(attachmentDir(), name);
+        if (!img.save(dest, "PNG")) {
+            emit errorOccurred(tr("Couldn't save the pasted image"));
+            return {};
+        }
+        rebuild();
+        return embedFor(dest);
+    }
+    return {};
+}
+
+bool NoteStore::setRootPath(const QString &path)
+{
+    QString p = path.trimmed();
+    if (p.startsWith(QLatin1String("file://")))
+        p = QUrl(p).toLocalFile();
+    if (p.startsWith(QLatin1String("~/")))
+        p = QDir::homePath() + p.mid(1);
+    if (p.isEmpty())
+        return false;
+    p = QDir::cleanPath(QDir(p).absolutePath());
+    if (p == m_root)
+        return true;
+    if (!QDir().mkpath(p)) {
+        emit errorOccurred(tr("Couldn't use %1 as the notes folder").arg(p));
+        return false;
+    }
+    // forget everything about the old folder
+    setOpenNote(QString());
+    const QStringList watched = m_watcher.directories() + m_watcher.files();
+    if (!watched.isEmpty())
+        m_watcher.removePaths(watched);
+    m_notes.clear();
+    m_nameIndex.clear();
+    m_lastKnown.clear();
+    m_expanded.clear();
+    m_root = p;
+    m_settings.setValue(QStringLiteral("notesDir"), p);
+    m_settings.remove(QStringLiteral("expanded"));
+    m_settings.remove(QStringLiteral("pinned"));
+    m_settings.remove(QStringLiteral("recent"));
+    m_settings.remove(QStringLiteral("tabs"));
+    m_settings.remove(QStringLiteral("folds"));
+    if (!m_filter.isEmpty()) {
+        m_filter.clear();
+        emit filterChanged();
+    }
+    beginResetModel();
+    m_nodes.clear();
+    endResetModel();
+    rebuild();
+    emit rootPathChanged();
+    emit pinnedChanged();
+    emit dailyFolderChanged();
+    m_indexSignal.start();
+    return true;
 }

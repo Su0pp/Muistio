@@ -9,7 +9,8 @@ Popup {
     property int index: 0
     readonly property string query: field.text.trim()
 
-    signal chosen(string path)
+    property bool openInNewTab: false
+    signal chosen(string path, bool newTab)
     signal createRequested(string name)
 
     parent: Overlay.overlay
@@ -38,14 +39,15 @@ Popup {
         items = r
         index = 0
     }
-    function accept(createNew) {
+    function accept(createNew, newTab) {
         if (createNew || items.length === 0) {
             if (query !== "") createRequested(query)
         } else {
-            chosen(items[index].path)
+            chosen(items[index].path, newTab === true)
         }
         close()
     }
+    onClosed: Qt.callLater(() => openInNewTab = false)
 
     onOpened: { field.text = ""; refresh(); field.forceActiveFocus() }
 
@@ -74,8 +76,8 @@ Popup {
                 onTextChanged: qs.refresh()
                 Keys.onUpPressed: qs.index = Math.max(0, qs.index - 1)
                 Keys.onDownPressed: qs.index = Math.min(qs.items.length - 1, qs.index + 1)
-                Keys.onReturnPressed: (e) => qs.accept(e.modifiers & Qt.ShiftModifier)
-                Keys.onEnterPressed: (e) => qs.accept(e.modifiers & Qt.ShiftModifier)
+                Keys.onReturnPressed: (e) => qs.accept(e.modifiers & Qt.ShiftModifier, e.modifiers & Qt.ControlModifier)
+                Keys.onEnterPressed: (e) => qs.accept(e.modifiers & Qt.ShiftModifier, e.modifiers & Qt.ControlModifier)
                 TextMenuArea {}
             }
         }
@@ -154,7 +156,8 @@ Popup {
 
         Text {
             x: 14
-            text: qsTr("↑↓ to move  ·  ↵ to open  ·  Shift+↵ to create  ·  Esc to close")
+            text: qs.openInNewTab ? qsTr("Pick a note to open in a new tab  ·  Shift+↵ to create  ·  Esc to close")
+                                  : qsTr("↑↓ to move  ·  ↵ to open  ·  Ctrl+↵ new tab  ·  Shift+↵ create  ·  Esc to close")
             color: Theme.muted
             font.pixelSize: 11
         }

@@ -16,6 +16,9 @@ Item {
     signal requestNewFolder(string where)
     signal requestDelete(string path)
     signal requestCalendar(Item anchor)
+    signal openNoteNewTab(string path)
+    signal requestCheatsheet()
+    signal requestSettings()
 
     function showTag(tag) {
         view = "files"
@@ -477,9 +480,13 @@ Item {
                     anchors.fill: parent
                     enabled: !row.renaming
                     hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                     onClicked: (mouse) => {
-                        if (mouse.button === Qt.RightButton) {
+                        if (!row.isDir && (mouse.button === Qt.MiddleButton
+                                || (mouse.button === Qt.LeftButton && (mouse.modifiers & Qt.ControlModifier)))) {
+                            side.selectedPath = row.path
+                            side.openNoteNewTab(row.path)
+                        } else if (mouse.button === Qt.RightButton) {
                             side.selectedPath = row.path
                             const menu = row.isDir ? folderMenu : noteMenu
                             menu.targetPath = row.path
@@ -500,9 +507,29 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 28
 
-            Text {
+            IconButton {
+                id: helpButton
                 anchors.left: parent.left
-                anchors.leftMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
+                size: 28
+                iconSize: 17
+                icon: "help"
+                tooltip: qsTr("Formatting cheatsheet (F1)")
+                onClicked: side.requestCheatsheet()
+            }
+            IconButton {
+                id: gearButton
+                anchors.left: helpButton.right
+                anchors.verticalCenter: parent.verticalCenter
+                size: 28
+                iconSize: 17
+                icon: "gear"
+                tooltip: qsTr("Settings (Ctrl+,)")
+                onClicked: side.requestSettings()
+            }
+            Text {
+                anchors.left: gearButton.right
+                anchors.leftMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 text: NoteStore.noteCount === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(NoteStore.noteCount)
                 color: Theme.muted
@@ -538,6 +565,7 @@ Item {
             iconName: "pin"
             onTriggered: NoteStore.togglePin(noteMenu.targetPath)
         }
+        MAction { text: qsTr("Open in new tab"); iconName: "plus"; onTriggered: side.openNoteNewTab(noteMenu.targetPath) }
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: side.renamingPath = noteMenu.targetPath }
         MAction { text: qsTr("Show in file manager"); iconName: "external"; onTriggered: NoteStore.showInFileManager(noteMenu.targetPath) }
         MenuSeparator {

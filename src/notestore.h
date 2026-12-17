@@ -60,6 +60,8 @@ public:
     Q_INVOKABLE QString relativeFolder(const QString &path) const;
 
     Q_INVOKABLE void setOpenNote(const QString &path);
+    // switch to another notes folder (creates it if needed)
+    Q_INVOKABLE bool setRootPath(const QString &path);
     Q_INVOKABLE void showInFileManager(const QString &path);
 
     // links & tasks
@@ -98,6 +100,14 @@ public:
     Q_INVOKABLE QVariantList dailyNoteDays(int year, int month) const;
     Q_INVOKABLE QString adjacentDailyNote(const QString &path, int direction) const;
     Q_INVOKABLE bool isDailyNote(const QString &path) const;
+
+    // graph: {nodes:[{path,name,degree,unresolved}], edges:[[a,b],...]}
+    Q_INVOKABLE QVariantMap graphData(bool includeUnresolved, const QString &center = {}, int depth = 1) const;
+
+    // attachments
+    Q_INVOKABLE QString attachmentFolder() const;
+    Q_INVOKABLE QString pasteClipboardAttachment(const QString &notePath);
+    Q_INVOKABLE QString importFiles(const QVariantList &urls, const QString &notePath);
 
     Q_INVOKABLE QString linkTextFor(const QString &path, const QString &fromPath) const;
 
@@ -145,6 +155,9 @@ private:
     static QStringList parseTags(const QString &text);
     void movePinned(const QString &oldPath, const QString &newPath);
     void removePinned(const QString &path);
+    QString attachmentDir() const;
+    QString uniqueFilePath(const QString &dir, const QString &fileName) const;
+    QString embedFor(const QString &path) const;
 
     static QStringList parseLinks(const QString &text);
     QString resolveRaw(const QString &raw, const QString &fromPath) const;

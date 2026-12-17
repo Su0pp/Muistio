@@ -1,22 +1,40 @@
 #include "markdownhighlighter.h"
 
+#include "notestore.h"
+#include "colorscheme.h"
+
 #include <QColor>
+#include <QFileInfo>
 #include <QFont>
+#include <QImageReader>
+#include <QTextBlock>
 #include <QTextDocument>
+#include <QUrl>
 
 namespace {
-// Tokyo Night
-const QColor fg("#c0caf5");
-const QColor fgDim("#a9b1d6");
-const QColor muted("#565f89");
-const QColor blue("#7aa2f7");
-const QColor cyan("#7dcfff");
-const QColor purple("#bb9af7");
-const QColor green("#9ece6a");
-const QColor orange("#ff9e64");
-const QColor yellow("#e0af68");
-const QColor red("#f7768e");
-const QColor surface("#24283b");
+// Current palette (Tokyo Night, or turned towards the wallpaper by ColorScheme)
+QColor fg, fgDim, muted, blue, cyan, purple, green, orange, yellow, red, surface;
+
+void loadColors()
+{
+    fg = ColorScheme::color("text", "#c0caf5");
+    fgDim = ColorScheme::color("textDim", "#a9b1d6");
+    muted = ColorScheme::color("textFaint", "#565f89");
+    blue = ColorScheme::color("blue", "#7aa2f7");
+    cyan = ColorScheme::color("cyan", "#7dcfff");
+    purple = ColorScheme::color("purple", "#bb9af7");
+    green = ColorScheme::color("green", "#9ece6a");
+    orange = ColorScheme::color("orange", "#ff9e64");
+    yellow = ColorScheme::color("yellow", "#e0af68");
+    red = ColorScheme::color("red", "#f7768e");
+    surface = ColorScheme::color("surfaceHigh", "#24283b");
+}
+
+QColor alpha(QColor c, int a)
+{
+    c.setAlpha(a);
+    return c;
+}
 
 const QStringList monoFamilies{QStringLiteral("JetBrains Mono"), QStringLiteral("Fira Code"),
                                QStringLiteral("Source Code Pro"), QStringLiteral("Hack"),
@@ -38,10 +56,21 @@ QTextCharFormat mono(const QColor &c)
 }
 } // namespace
 
+NoteStore *MarkdownHighlighter::s_store = nullptr;
+
 MarkdownHighlighter::MarkdownHighlighter(QObject *parent)
     : QSyntaxHighlighter(parent)
 {
     buildFormats();
+    // follow wallpaper colours; wait for the fade to finish before re-highlighting
+    m_colorTimer.setSingleShot(true);
+    m_colorTimer.setInterval(120);
+    connect(&m_colorTimer, &QTimer::timeout, this, [this] {
+        buildFormats();
+        rehighlight();
+    });
+    if (ColorScheme *cs = ColorScheme::instance())
+        connect(cs, &ColorScheme::colorsChanged, &m_colorTimer, qOverload<>(&QTimer::start));
 }
 
 
@@ -64,8 +93,123 @@ void MarkdownHighlighter::setBaseFontSize(int px)
     emit baseFontSizeChanged();
 }
 
+void MarkdownHighlighter::setLivePreview(bool on)
+{
+    if (on == m_live)
+        return;
+    m_live = on;
+    rehighlight();
+    applyFolds();
+    emit livePreviewChanged();
+    emit layoutChanged();
+}
+
+void MarkdownHighlighter::setNotePath(const QString &p)
+{
+    if (p == m_notePath)
+        return;
+    m_notePath = p;
+    m_imageSizes.clear();
+    emit notePathChanged();
+}
+
+void MarkdownHighlighter::setContentWidth(qreal w)
+{
+    if (qAbs(w - m_contentWidth) < 1 || w <= 0)
+        return;
+    m_contentWidth = w;
+    if (m_live && document()) {
+        // image heights depend on the width
+        for (QTextBlock b = document()->begin(); b.isValid(); b = b.next())
+            if (b.text().contains(QLatin1Char('!')))
+                rehighlightBlock(b);
+        emit layoutChanged();
+    }
+    emit contentWidthChanged();
+}
+
+void MarkdownHighlighter::setFolded(const QStringList &keys)
+{
+    if (keys == m_folded)
+        return;
+    m_folded = keys;
+    applyFolds();
+    emit foldedChanged();
+}
+
+bool MarkdownHighlighter::isActiveBlock(int n) const
+{
+    return n >= m_activeFirst && n <= m_activeLast;
+}
+
+void MarkdownHighlighter::setActiveRange(int startPos, int endPos)
+{
+    QTextDocument *doc = document();
+    if (!doc)
+        return;
+    const int first = startPos < 0 ? -1 : doc->findBlock(startPos).blockNumber();
+    const int last = startPos < 0 ? -1 : doc->findBlock(qMax(startPos, endPos)).blockNumber();
+    if (first == m_activeFirst && last == m_activeLast)
+        return;
+    const int oldFirst = m_activeFirst, oldLast = m_activeLast;
+    m_activeFirst = first;
+    m_activeLast = last;
+    if (!m_live)
+        return;
+    QSet<int> touched;
+    for (int i = oldFirst; i >= 0 && i <= oldLast; ++i)
+        touched.insert(i);
+    for (int i = first; i <= last; ++i)
+        touched.insert(i);
+    for (int n : std::as_const(touched)) {
+        const QTextBlock b = doc->findBlockByNumber(n);
+        if (b.isValid())
+            rehighlightBlock(b);
+    }
+    emit layoutChanged();
+}
+
+int MarkdownHighlighter::blockAt(int pos) const
+{
+    return document() ? document()->findBlock(qMax(0, pos)).blockNumber() : -1;
+}
+
+QString MarkdownHighlighter::resolveImage(const QString &spec) const
+{
+    // spec: "wiki:name" for ![[name]], or a path/URL for ![alt](path)
+    if (!s_store)
+        return {};
+    if (spec.startsWith(QLatin1String("wiki:")))
+        return s_store->findFile(spec.mid(5), m_notePath);
+    const QString p = s_store->resolveRelative(spec, m_notePath);
+    return QFileInfo(p).isFile() ? p : QString();
+}
+
+QSize MarkdownHighlighter::imageSize(const QString &spec) const
+{
+    const QString key = spec + QLatin1Char('@') + QString::number(int(m_contentWidth));
+    auto it = m_imageSizes.constFind(key);
+    if (it != m_imageSizes.constEnd())
+        return *it;
+    QSize sz;
+    const QString file = resolveImage(spec);
+    if (!file.isEmpty()) {
+        sz = QImageReader(file).size();
+        if (sz.isValid()) {
+            const qreal maxW = qMax<qreal>(80, m_contentWidth);
+            if (sz.width() > maxW)
+                sz = QSize(int(maxW), int(sz.height() * maxW / sz.width()));
+            if (sz.height() > 480)
+                sz = QSize(int(sz.width() * 480.0 / sz.height()), 480);
+        }
+    }
+    m_imageSizes.insert(key, sz);
+    return sz;
+}
+
 void MarkdownHighlighter::buildFormats()
 {
+    loadColors();
     const QColor headingColors[7] = {fg, blue, purple, cyan, green, yellow, orange};
     const double scale[7] = {1.0, 1.6, 1.4, 1.22, 1.1, 1.0, 1.0};
     for (int i = 1; i <= 6; ++i) {
@@ -83,7 +227,7 @@ void MarkdownHighlighter::buildFormats()
     m_strike = colored(muted);
     m_strike.setFontStrikeOut(true);
     m_highlight = colored(yellow);
-    m_highlight.setBackground(QColor(224, 175, 104, 45));
+    m_highlight.setBackground(alpha(yellow, 45));
 
     m_code = mono(cyan);
     m_code.setBackground(surface);
@@ -95,9 +239,9 @@ void MarkdownHighlighter::buildFormats()
     m_url.setFontUnderline(false);
     m_wiki = colored(purple);
     m_wiki.setFontUnderline(true);
-    m_wiki.setUnderlineColor(QColor(187, 154, 247, 110));
+    m_wiki.setUnderlineColor(alpha(purple, 110));
     m_tag = colored(cyan);
-    m_tag.setBackground(QColor(125, 207, 255, 28));
+    m_tag.setBackground(alpha(cyan, 28));
 
     m_quote = colored(fgDim);
     m_quote.setFontItalic(true);
@@ -137,6 +281,65 @@ void MarkdownHighlighter::mark(QVector<bool> &mask, int start, int length) const
 
 void MarkdownHighlighter::highlightBlock(const QString &text)
 {
+    m_hides.clear();
+    m_hrLine = false;
+    m_imageSpec.clear();
+    highlightImpl(text);
+    const int n = currentBlock().blockNumber();
+    if (m_live && m_hiddenBlocks.contains(n)) {
+        // folded away: shrink the whole line to (almost) nothing
+        m_hides.clear();
+        m_hrLine = false;
+        m_imageSpec.clear();
+        m_hides.append({0, int(text.length()), 0});
+        applyLive(text);
+        return;
+    }
+    if (m_live && !isActiveBlock(n))
+        applyLive(text);
+}
+
+void MarkdownHighlighter::applyLive(const QString &text)
+{
+    const int len = text.length();
+    if (!m_imageSpec.isEmpty()) {
+        const QSize sz = imageSize(m_imageSpec);
+        if (sz.isValid() && len > 0) {
+            // one transparent giant character reserves the image's height
+            QTextCharFormat big;
+            big.setForeground(Qt::transparent);
+            big.setProperty(QTextFormat::FontPixelSize, qMax(8, int(sz.height() / 1.17)));
+            big.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+            big.setFontLetterSpacing(0);
+            setFormat(0, 1, big);
+            m_hides.clear();
+            m_hides.append({1, len - 1, 0});
+        }
+    }
+    if (m_hrLine) {
+        QTextCharFormat t;
+        t.setForeground(Qt::transparent);
+        setFormat(0, len, t);
+        return;
+    }
+    for (const Hide &h : std::as_const(m_hides)) {
+        for (int i = h.start; i < h.start + h.length && i < len; ++i) {
+            QTextCharFormat f = format(i);
+            f.setForeground(Qt::transparent);
+            f.clearBackground();
+            f.setFontUnderline(false);
+            f.setFontStrikeOut(false);
+            f.setProperty(QTextFormat::FontPixelSize, 1);
+            f.setFontLetterSpacingType(QFont::AbsoluteSpacing);
+            // a small negative spacing cancels most of the 1px glyph's advance
+            f.setFontLetterSpacing(i == h.start + h.length - 1 && h.gap > 0 ? h.gap : -0.45);
+            setFormat(i, 1, f);
+        }
+    }
+}
+
+void MarkdownHighlighter::highlightImpl(const QString &text)
+{
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
     static const QRegularExpression headingRe(QStringLiteral("^(#{1,6})(\\s+)(.*)$"));
     static const QRegularExpression ruleRe(QStringLiteral("^ {0,3}([-*_])( *\\1){2,} *$"));
@@ -144,7 +347,19 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
     static const QRegularExpression listRe(
         QStringLiteral("^(\\s*)([-*+]|\\d+[.)])(\\s+)(\\[( |x|X)\\]\\s)?"));
 
+    static const QRegularExpression imageLineRe(
+        QStringLiteral("^\\s*!(?:\\[\\[([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[[^\\]]*\\]\\(([^)\\s]+)\\))\\s*$"));
     const int len = text.length();
+
+    // YAML front matter at the very top stays as source
+    if (previousBlockState() == InFrontMatter
+        || (currentBlock().blockNumber() == 0 && text.trimmed() == QLatin1String("---"))) {
+        setFormat(0, len, m_fence);
+        const bool opening = currentBlock().blockNumber() == 0;
+        const bool closing = !opening && (text.trimmed() == QLatin1String("---") || text.trimmed() == QLatin1String("..."));
+        setCurrentBlockState(closing ? Normal : InFrontMatter);
+        return;
+    }
 
     // Fenced code blocks
     if (previousBlockState() == InFence) {
@@ -178,6 +393,7 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
         QTextCharFormat hashes = m_heading[level];
         hashes.setForeground(muted);
         setFormat(0, m.capturedLength(1), hashes);
+        addHide(0, m.capturedEnd(2));
         highlightInline(text, m.capturedStart(3));
         return;
     }
@@ -185,7 +401,17 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
     // Horizontal rule
     if (ruleRe.match(text).hasMatch()) {
         setFormat(0, len, m_rule);
+        m_hrLine = true;
         return;
+    }
+
+    // A line that is only an image embed
+    if (auto m = imageLineRe.match(text); m.hasMatch()) {
+        static const QSet<QString> exts{"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"};
+        const QString wiki = m.captured(1).trimmed();
+        const QString spec = wiki.isEmpty() ? m.captured(2) : QStringLiteral("wiki:") + wiki;
+        if (!wiki.isEmpty() ? exts.contains(QFileInfo(wiki).suffix().toLower()) : true)
+            m_imageSpec = spec;
     }
 
     int from = 0;
@@ -194,6 +420,7 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
     if (auto m = quoteRe.match(text); m.hasMatch()) {
         setFormat(0, len, m_quote);
         setFormat(0, m.capturedLength(1), m_quoteMarker);
+        addHide(0, m.capturedLength(1), 16);
         from = m.capturedEnd(1);
     }
 
@@ -203,6 +430,11 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
         if (auto m = listRe.match(rest); m.hasMatch()) {
             const int markerStart = from + m.capturedStart(2);
             apply(markerStart, m.capturedLength(2), m_listMarker);
+            const bool bullet = !m.captured(2).at(0).isDigit();
+            if (m.capturedLength(4) > 0)
+                addHide(markerStart, from + m.capturedEnd(0) - markerStart, 26);   // "- [ ] " -> checkbox
+            else if (bullet)
+                addHide(markerStart, from + m.capturedEnd(0) - markerStart, 18);   // "- " -> dot
             if (m.capturedLength(4) > 0) {
                 const bool done = m.captured(5).compare(QLatin1String(" ")) != 0;
                 const int boxStart = from + m.capturedStart(4);
@@ -249,6 +481,8 @@ void MarkdownHighlighter::highlightInline(const QString &text, int from)
         apply(m.capturedStart(), m.capturedLength(), m_code);
         apply(m.capturedStart(1), m.capturedLength(1), m_fence);
         apply(m.capturedEnd(2), m.capturedLength(1), m_fence);
+        addHide(m.capturedStart(1), m.capturedLength(1));
+        addHide(m.capturedEnd(2), m.capturedLength(1));
         mark(mask, m.capturedStart(), m.capturedLength());
     }
 
@@ -260,6 +494,10 @@ void MarkdownHighlighter::highlightInline(const QString &text, int from)
         apply(m.capturedStart(1), m.capturedLength(1), m_marker);
         apply(m.capturedStart(2), m.capturedLength(2), m_wiki);
         apply(m.capturedStart(3), m.capturedLength(3), m_marker);
+        // live: [[Note|alias]] shows only "alias"
+        const int bar = m.captured(2).indexOf(QLatin1Char('|'));
+        addHide(m.capturedStart(1), m.capturedLength(1) + (bar >= 0 ? bar + 1 : 0));
+        addHide(m.capturedStart(3), m.capturedLength(3));
         mark(mask, m.capturedStart(), m.capturedLength());
     }
 
@@ -273,6 +511,8 @@ void MarkdownHighlighter::highlightInline(const QString &text, int from)
         apply(m.capturedStart(3), m.capturedLength(3), m_marker);
         apply(m.capturedStart(4), m.capturedLength(4), m_url);
         apply(m.capturedStart(5), m.capturedLength(5), m_marker);
+        addHide(m.capturedStart(1), m.capturedLength(1));
+        addHide(m.capturedStart(3), m.capturedEnd(5) - m.capturedStart(3));
         mark(mask, m.capturedStart(), m.capturedLength());
     }
 
@@ -295,6 +535,8 @@ void MarkdownHighlighter::highlightInline(const QString &text, int from)
             apply(m.capturedStart(), m.capturedLength(), fmt);
             apply(m.capturedStart(), markerLen, m_marker);
             apply(m.capturedEnd() - markerLen, markerLen, m_marker);
+            addHide(m.capturedStart(), markerLen);
+            addHide(m.capturedEnd() - markerLen, markerLen);
         }
     };
 
@@ -312,4 +554,155 @@ void MarkdownHighlighter::highlightInline(const QString &text, int from)
             continue;
         apply(m.capturedStart(), m.capturedLength(), m_tag);
     }
+}
+
+// ---------------------------------------------------------------- live preview data
+
+QVariantList MarkdownHighlighter::decorations() const
+{
+    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
+    static const QRegularExpression headingRe(QStringLiteral("^(#{1,6})\\s+(.*?)\\s*#*\\s*$"));
+    static const QRegularExpression ruleRe(QStringLiteral("^ {0,3}([-*_])( *\\1){2,} *$"));
+    static const QRegularExpression quoteRe(QStringLiteral("^(\\s*(?:>\\s?)+)"));
+    static const QRegularExpression listRe(QStringLiteral("^(\\s*)([-*+]|\\d+[.)])(\\s+)(\\[( |x|X)\\]\\s)?"));
+    static const QRegularExpression imageLineRe(
+        QStringLiteral("^\\s*!(?:\\[\\[([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]|\\[[^\\]]*\\]\\(([^)\\s]+)\\))\\s*$"));
+    static const QSet<QString> exts{"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"};
+
+    QVariantList out;
+    QTextDocument *doc = document();
+    if (!doc)
+        return out;
+    bool inFence = false, inFront = false;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const QString text = b.text();
+        const int n = b.blockNumber();
+        if (n == 0 && text.trimmed() == QLatin1String("---")) {
+            inFront = true;
+            continue;
+        }
+        if (inFront) {
+            if (text.trimmed() == QLatin1String("---") || text.trimmed() == QLatin1String("..."))
+                inFront = false;
+            continue;
+        }
+        if (fenceRe.match(text).hasMatch()) {
+            inFence = !inFence;
+            continue;
+        }
+        if (inFence || m_hiddenBlocks.contains(n))
+            continue;
+        const int pos = b.position();
+        if (const auto m = headingRe.match(text); m.hasMatch()) {
+            const QString key = QString::number(m.capturedLength(1)) + QLatin1Char('|') + m.captured(2).trimmed();
+            out << QVariantMap{{"type", "heading"}, {"pos", pos}, {"block", n}, {"key", key},
+                               {"folded", m_folded.contains(key)}};
+            continue;
+        }
+        if (ruleRe.match(text).hasMatch()) {
+            out << QVariantMap{{"type", "hr"}, {"pos", pos}, {"block", n}};
+            continue;
+        }
+        if (const auto m = imageLineRe.match(text); m.hasMatch()) {
+            const QString wiki = m.captured(1).trimmed();
+            if (wiki.isEmpty() || exts.contains(QFileInfo(wiki).suffix().toLower())) {
+                const QString spec = wiki.isEmpty() ? m.captured(2) : QStringLiteral("wiki:") + wiki;
+                const QSize sz = imageSize(spec);
+                const QString file = resolveImage(spec);
+                if (sz.isValid() && !file.isEmpty())
+                    out << QVariantMap{{"type", "image"}, {"pos", pos}, {"block", n},
+                                       {"src", QUrl::fromLocalFile(file).toString()},
+                                       {"w", sz.width()}, {"h", sz.height()}};
+            }
+            continue;
+        }
+        int from = 0;
+        if (const auto m = quoteRe.match(text); m.hasMatch()) {
+            out << QVariantMap{{"type", "quote"}, {"pos", pos}, {"block", n},
+                               {"depth", m.captured(1).count(QLatin1Char('>'))}};
+            from = m.capturedEnd(1);
+        }
+        if (const auto m = listRe.match(text.mid(from)); m.hasMatch()) {
+            const int markerPos = pos + from + m.capturedStart(2);
+            if (m.capturedLength(4) > 0)
+                out << QVariantMap{{"type", "task"}, {"pos", markerPos}, {"block", n},
+                                   {"checked", m.captured(5) != QLatin1String(" ")},
+                                   {"boxPos", pos + from + m.capturedStart(4) + 1}};
+            else if (!m.captured(2).at(0).isDigit())
+                out << QVariantMap{{"type", "bullet"}, {"pos", markerPos}, {"block", n}};
+        }
+    }
+    return out;
+}
+
+void MarkdownHighlighter::applyFolds()
+{
+    // Qt Quick's text renderer crashes on invisible blocks, so folded lines are
+    // shrunk by the highlighter instead (see highlightBlock).
+    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
+    static const QRegularExpression headingRe(QStringLiteral("^(#{1,6})\\s+(.*?)\\s*#*\\s*$"));
+    QTextDocument *doc = document();
+    if (!doc)
+        return;
+    QSet<int> hidden;
+    if (m_live && !m_folded.isEmpty()) {
+        bool inFence = false;
+        int foldLevel = 0;
+        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+            const QString text = b.text();
+            bool isHeading = false;
+            int level = 0;
+            QString key;
+            if (fenceRe.match(text).hasMatch()) {
+                inFence = !inFence;
+            } else if (!inFence) {
+                if (const auto m = headingRe.match(text); m.hasMatch()) {
+                    isHeading = true;
+                    level = m.capturedLength(1);
+                    key = QString::number(level) + QLatin1Char('|') + m.captured(2).trimmed();
+                }
+            }
+            if (isHeading && foldLevel > 0 && level <= foldLevel)
+                foldLevel = 0;
+            if (foldLevel > 0) {
+                hidden.insert(b.blockNumber());
+                continue;
+            }
+            if (isHeading && m_folded.contains(key))
+                foldLevel = level;
+        }
+    }
+    if (hidden == m_hiddenBlocks)
+        return;
+    QSet<int> changed = hidden;
+    changed.unite(m_hiddenBlocks);
+    for (int n : std::as_const(hidden))
+        if (m_hiddenBlocks.contains(n))
+            changed.remove(n);
+    m_hiddenBlocks = hidden;
+    for (int n : std::as_const(changed)) {
+        const QTextBlock b = doc->findBlockByNumber(n);
+        if (b.isValid())
+            rehighlightBlock(b);
+    }
+    emit layoutChanged();
+}
+
+QString MarkdownHighlighter::foldHiding(int pos) const
+{
+    static const QRegularExpression headingRe(QStringLiteral("^(#{1,6})\\s+(.*?)\\s*#*\\s*$"));
+    QTextDocument *doc = document();
+    if (!doc)
+        return {};
+    QTextBlock b = doc->findBlock(pos);
+    if (!b.isValid() || !m_hiddenBlocks.contains(b.blockNumber()))
+        return {};
+    // walk back to the visible heading that folds this block
+    for (QTextBlock p = b.previous(); p.isValid(); p = p.previous()) {
+        if (m_hiddenBlocks.contains(p.blockNumber()))
+            continue;
+        if (const auto m = headingRe.match(p.text()); m.hasMatch())
+            return QString::number(m.capturedLength(1)) + QLatin1Char('|') + m.captured(2).trimmed();
+    }
+    return {};
 }

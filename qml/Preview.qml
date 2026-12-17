@@ -10,6 +10,9 @@ Item {
     property real maxTextWidth: 760
     readonly property real sidePad: Math.max(28, (width - maxTextWidth) / 2)
     property alias flick: flick
+    property var folded: []
+    property var keyHandler: null
+    signal toggleFold(string key)
 
     signal linkActivated(string link)
     signal toggleTask(int ordinal)
@@ -19,7 +22,7 @@ Item {
     function headingPositions() { return renderer.headingPositions() }
     function scrollToHeading(i) {
         const list = renderer.headingPositions()
-        if (i < 0 || i >= list.length) return
+        if (i < 0 || i >= list.length || list[i] < 0) return
         const r = view.positionToRectangle(list[i])
         flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, view.y + r.y - 16))
     }
@@ -28,7 +31,7 @@ Item {
         const top = view.positionAt(10, flick.contentY - view.y + 40)
         let idx = -1
         for (let i = 0; i < list.length; ++i)
-            if (list[i] <= top) idx = i
+            if (list[i] >= 0 && list[i] <= top) idx = i
         return idx
     }
     function plainText() { return view.getText(0, view.length) }
@@ -71,10 +74,14 @@ Item {
             color: Theme.fg
             selectionColor: Theme.selectionStrong
             selectedTextColor: Theme.fg
-            font.pixelSize: 16
+            font.pixelSize: Prefs.fontSize
             activeFocusOnPress: true
 
-            onLinkActivated: (link) => pv.linkActivated(link)
+            Keys.onPressed: (event) => { if (pv.keyHandler) pv.keyHandler(event) }
+            onLinkActivated: (link) => {
+                if (link.startsWith("fold:")) pv.toggleFold(renderer.foldKey(parseInt(link.substring(5))))
+                else pv.linkActivated(link)
+            }
 
             HoverHandler {
                 id: hover
@@ -109,6 +116,8 @@ Item {
                 notePath: pv.notePath
                 baseFontSize: view.font.pixelSize
                 contentWidth: view.width
+                folded: pv.folded
+                strictLineBreaks: Prefs.strictLineBreaks
                 onRendered: pv.rendered()
             }
         }

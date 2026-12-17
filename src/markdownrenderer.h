@@ -17,6 +17,8 @@ class MarkdownRenderer : public QObject
     Q_PROPERTY(QString notePath READ notePath WRITE setNotePath NOTIFY notePathChanged)
     Q_PROPERTY(int baseFontSize READ baseFontSize WRITE setBaseFontSize NOTIFY baseFontSizeChanged)
     Q_PROPERTY(qreal contentWidth READ contentWidth WRITE setContentWidth NOTIFY contentWidthChanged)
+    Q_PROPERTY(QStringList folded READ folded WRITE setFolded NOTIFY foldedChanged)
+    Q_PROPERTY(bool strictLineBreaks READ strictLineBreaks WRITE setStrictLineBreaks NOTIFY strictLineBreaksChanged)
 
 public:
     explicit MarkdownRenderer(QObject *parent = nullptr);
@@ -33,6 +35,14 @@ public:
     void setBaseFontSize(int px);
     qreal contentWidth() const { return m_width; }
     void setContentWidth(qreal w);
+    QStringList folded() const { return m_folded; }
+    void setFolded(const QStringList &keys);
+    bool strictLineBreaks() const { return m_strict; }
+    void setStrictLineBreaks(bool on) { if (on == m_strict) return; m_strict = on; m_timer.start(0); emit strictLineBreaksChanged(); }
+
+    // fold key ("level|text") of the nth heading in the source, and all of them
+    Q_INVOKABLE QString foldKey(int ordinal) const { return m_headingKeys.value(ordinal); }
+    Q_INVOKABLE QStringList allFoldKeys() const { return m_headingKeys; }
 
     // index of the task (checkbox list item) at a document position, or -1
     Q_INVOKABLE int taskIndexAt(int pos) const;
@@ -45,11 +55,13 @@ signals:
     void notePathChanged();
     void baseFontSizeChanged();
     void contentWidthChanged();
+    void foldedChanged();
+    void strictLineBreaksChanged();
     void rendered();
 
 private:
     void render();
-    QString preprocess(const QString &md) const;
+    QString preprocess(const QString &md);
     QString transformInline(const QString &segment) const;
     void style(QTextDocument *doc) const;
     void applySentinels(QTextDocument *doc, QChar open, QChar close, int kind) const;
@@ -61,4 +73,7 @@ private:
     int m_baseSize = 16;
     qreal m_width = 600;
     QTimer m_timer;
+    QStringList m_folded;
+    bool m_strict = false;
+    QStringList m_headingKeys;
 };

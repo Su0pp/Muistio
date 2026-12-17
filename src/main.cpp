@@ -6,6 +6,7 @@
 
 #include "markdownhighlighter.h"
 #include "markdownrenderer.h"
+#include "colorscheme.h"
 #include "notestore.h"
 
 int main(int argc, char *argv[])
@@ -24,10 +25,14 @@ int main(int argc, char *argv[])
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
+    ColorScheme scheme; // wallpaper colours, shared engine with Kansio and Kuva
+    qmlRegisterSingletonInstance("Muistio", 1, 0, "ColorScheme", &scheme);
+
     NoteStore store;
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteStore", &store);
     qmlRegisterType<MarkdownHighlighter>("Muistio", 1, 0, "MarkdownHighlighter");
     MarkdownRenderer::setStore(&store);
+    MarkdownHighlighter::setStore(&store);
     qmlRegisterType<MarkdownRenderer>("Muistio", 1, 0, "MarkdownRenderer");
 
     QQmlApplicationEngine engine;

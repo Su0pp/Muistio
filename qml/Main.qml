@@ -28,7 +28,7 @@ ApplicationWindow {
         const p = NoteStore.openDailyNote(iso)
         if (p === "") return
         sidebar.reveal(p)
-        if (editor.mode === "read") editor.setMode("edit")
+        if (editor.mode === "read") editor.setMode(editor.lastEditMode)
         openNote(p)
         editor.focusBody()
     }
@@ -45,20 +45,111 @@ ApplicationWindow {
     }
     function insertText(t) {
         if (editor.path === "") return
-        if (editor.mode === "read") editor.setMode("edit")
+        if (editor.mode === "read") editor.setMode(editor.lastEditMode)
         Qt.callLater(() => editor.insertAtCursor(t))
     }
     onLinksShownChanged: NoteStore.setSetting("linksShown", linksShown)
 
     onSidebarShownChanged: NoteStore.setSetting("sidebarShown", sidebarShown)
 
+    // ---------------------------------------------------------------- tabs
+    property var tabs: []           // note paths, or "graph:"
+    property int currentTab: -1
+
+    function saveTabs() {
+        const root = NoteStore.rootPath.length + 1
+        NoteStore.setSetting("tabs", tabs.map(t => t === "graph:" ? t : t.substring(root)))
+        NoteStore.setSetting("currentTab", currentTab)
+    }
+    function showInTab(p, newTab) {
+        let i = tabs.indexOf(p)
+        if (i < 0) {
+            const t = tabs.slice()
+            if (newTab || t.length === 0 || currentTab < 0 || t[currentTab] === "graph:") {
+                i = currentTab + 1
+                t.splice(i, 0, p)
+            } else {
+                i = currentTab
+                t[i] = p
+            }
+            tabs = t
+        }
+        activateTab(i)
+    }
+    function activateTab(i) {
+        if (i < 0 || i >= tabs.length) return
+        currentTab = i
+        const p = tabs[i]
+        if (p === "graph:") {
+            editor.save()
+            editor.graphActive = true
+        } else {
+            editor.graphActive = false
+            sidebar.selectedPath = p
+            editor.open(p)
+        }
+        saveTabs()
+    }
+    function closeTab(i) {
+        if (i < 0 || i >= tabs.length) return
+        const t = tabs.slice()
+        t.splice(i, 1)
+        const wasCurrent = i === currentTab
+        let next = currentTab
+        if (i < currentTab) next--
+        else if (wasCurrent) next = Math.min(i, t.length - 1)
+        tabs = t
+        if (t.length === 0) {
+            currentTab = -1
+            editor.graphActive = false
+            editor.closeNote()
+            saveTabs()
+            return
+        }
+        if (wasCurrent) activateTab(next)
+        else { currentTab = next; saveTabs() }
+    }
+    function cycleTab(d) {
+        if (tabs.length < 2) return
+        activateTab((currentTab + d + tabs.length) % tabs.length)
+    }
+    function newTab() {
+        switcher.openInNewTab = true
+        switcher.open()
+    }
+    function openGraph() {
+        const i = tabs.indexOf("graph:")
+        if (i >= 0) { activateTab(i); return }
+        const t = tabs.slice()
+        t.splice(currentTab + 1, 0, "graph:")
+        tabs = t
+        activateTab(currentTab + 1)
+    }
+    function restoreTabs() {
+        const v = NoteStore.setting("tabs", [])
+        const list = typeof v === "string" ? (v === "" ? [] : [v]) : Array.prototype.slice.call(v || [])
+        const t = []
+        for (const r of list) {
+            const p = r === "graph:" ? r : NoteStore.rootPath + "/" + r
+            if ((p === "graph:" || (NoteStore.exists(p) && !NoteStore.isDir(p))) && t.indexOf(p) < 0) t.push(p)
+        }
+        if (t.length === 0) {
+            const last = NoteStore.setting("lastNote", "")
+            if (last !== "" && NoteStore.exists(last) && !NoteStore.isDir(last)) t.push(last)
+        }
+        if (t.length === 0) return
+        tabs = t
+        const c = Math.max(0, Math.min(t.length - 1, NoteStore.setting("currentTab", 0)))
+        if (t[c] !== "graph:") sidebar.reveal(t[c])
+        activateTab(c)
+    }
+
     function newNote(where) {
-        const p = NoteStore.createNote(where)
+        const p = NoteStore.createNote(Prefs.newNoteInRoot ? "" : where)
         if (p === "") return
-        sidebar.selectedPath = p
         sidebar.reveal(p)
-        if (editor.mode === "read") editor.setMode("edit")
-        editor.open(p)
+        if (editor.mode === "read") editor.setMode(editor.lastEditMode)
+        showInTab(p, false)
         editor.focusTitle()
     }
 
@@ -71,9 +162,9 @@ ApplicationWindow {
         sidebar.renamingPath = p
     }
 
-    function openNote(p) {
-        sidebar.selectedPath = p
-        editor.open(p)
+    function openNote(p, newTab) {
+        showInTab(p, newTab === true)
+        if (Prefs.openInReading && editor.mode !== "read" && !editor.graphActive) editor.setMode("read")
         editor.focusBody()
     }
 
@@ -96,6 +187,13 @@ ApplicationWindow {
             const hash = full.indexOf("#")
             const target = (hash >= 0 ? full.substring(0, hash) : full).trim()
             const heading = hash >= 0 ? full.substring(hash + 1).replace(/^#+/, "").trim() : ""
+            // links to attachments (pdf, images…) open in their own app
+            if (/\.[a-z0-9]{1,5}$/i.test(target) && !/\.(md|markdown)$/i.test(target)) {
+                const f = NoteStore.findFile(target, fromPath)
+                if (f !== "") Qt.openUrlExternally("file://" + f)
+                else snack.show(qsTr("Couldn't find “%1”").arg(target))
+                return
+            }
             if (target !== "") {
                 let p = NoteStore.resolveWikiLink(target, fromPath)
                 if (p === "") p = NoteStore.createNamedNote(target, "")
@@ -126,6 +224,10 @@ ApplicationWindow {
 
     function askDelete(p) {
         if (p === "") return
+        if (!Prefs.confirmTrash) {
+            if (NoteStore.trash(p) && sidebar.selectedPath === p) sidebar.selectedPath = ""
+            return
+        }
         const dir = NoteStore.isDir(p)
         confirm.targetPath = p
         confirm.title = dir ? qsTr("Move folder to trash?") : qsTr("Move note to trash?")
@@ -149,6 +251,9 @@ ApplicationWindow {
             NumberAnimation { duration: 280; easing.type: Easing.OutCubic }
         }
         onOpenNote: (path) => win.openFromSidebar(path)
+        onOpenNoteNewTab: (path) => win.openNote(path, true)
+        onRequestCheatsheet: cheatsheet.open()
+        onRequestSettings: settings.open()
         onRequestNewNote: (where) => win.newNote(where)
         onRequestNewFolder: (where) => win.newFolder(where)
         onRequestDelete: (path) => win.askDelete(path)
@@ -229,6 +334,26 @@ ApplicationWindow {
             onLinkActivated: (link) => win.followLink(link, editor.path)
             linksShown: win.linksShown
             onToggleLinks: win.linksShown = !win.linksShown
+            tabs: win.tabs
+            currentTab: win.currentTab
+            onTabActivated: (i) => win.activateTab(i)
+            onTabClosed: (i) => win.closeTab(i)
+            onNewTabRequested: win.newTab()
+            onGraphOpen: (p, newTab) => { sidebar.reveal(p); win.openNote(p, true) }
+            onGraphCreate: (name) => {
+                const p = NoteStore.createNamedNote(name, "")
+                if (p !== "") win.openNote(p, true)
+            }
+            onShowCheatsheet: cheatsheet.open()
+            onAppShortcut: (id) => {
+                if (id === "newTab") win.newTab()
+                else if (id === "closeTab") win.closeTab(win.currentTab)
+                else if (id === "graph") win.openGraph()
+                else if (id === "nextTab") win.cycleTab(1)
+                else if (id === "prevTab") win.cycleTab(-1)
+                else if (id === "help") cheatsheet.open()
+                else if (id === "settings") settings.open()
+            }
         }
     }
 
@@ -246,6 +371,35 @@ ApplicationWindow {
 
     Snackbar { id: snack }
 
+    Cheatsheet { id: cheatsheet }
+
+    SettingsPage {
+        id: settings
+        onShowCheatsheet: cheatsheet.open()
+    }
+
+    // colours: wallpaper (shared engine with Kansio and Kuva) or Tokyo Night
+    Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
+    Binding { target: ColorScheme; property: "mode"; value: Prefs.colors }
+
+    // switching notes folder: start fresh
+    Connections {
+        target: NoteStore
+        function onRootPathChanged() {
+            win.tabs = []
+            win.currentTab = -1
+            editor.graphActive = false
+            editor.closeNote()
+            sidebar.selectedPath = ""
+            snack.show(qsTr("Now using %1").arg(NoteStore.rootPath.replace(/^\/home\/[^/]+/, "~")))
+        }
+    }
+    // changing the editing mode in settings applies straight away
+    Connections {
+        target: Prefs
+        function onEditModeChanged() { if (editor.editing && editor.mode !== Prefs.editMode) editor.setMode(Prefs.editMode) }
+    }
+
     CommandPalette {
         id: palette
         commands: [
@@ -261,7 +415,8 @@ ApplicationWindow {
             { title: qsTr("Toggle sidebar"), icon: "sidebar", shortcut: "Ctrl+\\", run: () => win.sidebarShown = !win.sidebarShown },
             { title: qsTr("Show links panel"), icon: "backlink", shortcut: "Ctrl+Shift+B", run: () => win.showPanel("links") },
             { title: qsTr("Show outline"), icon: "outline", shortcut: "Ctrl+Shift+O", run: () => win.showPanel("outline") },
-            { title: qsTr("Edit mode"), icon: "pencil", shortcut: "Ctrl+E", available: () => editor.path !== "", run: () => editor.setMode("edit") },
+            { title: qsTr("Live preview"), icon: "pencil", shortcut: "Ctrl+E", available: () => editor.path !== "", run: () => editor.setMode("live") },
+            { title: qsTr("Source mode (plain Markdown)"), icon: "code", shortcut: "", available: () => editor.path !== "", run: () => editor.setMode("edit") },
             { title: qsTr("Reading mode"), icon: "book", shortcut: "Ctrl+E", available: () => editor.path !== "", run: () => editor.setMode("read") },
             { title: qsTr("Split view"), icon: "split", shortcut: "Ctrl+Shift+E", available: () => editor.path !== "", run: () => editor.setMode("split") },
             { title: qsTr("Pin or unpin this note"), icon: "pin", shortcut: "", available: () => editor.path !== "", run: () => NoteStore.togglePin(editor.path) },
@@ -273,19 +428,32 @@ ApplicationWindow {
             { title: qsTr("Open notes folder"), icon: "external", shortcut: "", run: () => NoteStore.showInFileManager("") },
             { title: qsTr("Insert today's date"), icon: "calendar", shortcut: "", available: () => editor.path !== "", run: () => win.insertText(win.todayIso()) },
             { title: qsTr("Insert current time"), icon: "calendar", shortcut: "", available: () => editor.path !== "", run: () => win.insertText(Qt.formatTime(new Date(), "HH:mm")) },
-            { title: qsTr("Close this note"), icon: "close", shortcut: "Ctrl+W", available: () => editor.path !== "", run: () => editor.closeNote() }
+            { title: qsTr("Close tab"), icon: "close", shortcut: "Ctrl+W", available: () => win.tabs.length > 0, run: () => win.closeTab(win.currentTab) },
+            { title: qsTr("New tab"), icon: "plus", shortcut: "Ctrl+T", run: () => win.newTab() },
+            { title: qsTr("Next tab"), icon: "chevron", shortcut: "Ctrl+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(1) },
+            { title: qsTr("Previous tab"), icon: "chevronLeft", shortcut: "Ctrl+Shift+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(-1) },
+            { title: qsTr("Open graph view"), icon: "graph", shortcut: "Ctrl+G", run: () => win.openGraph() },
+            { title: qsTr("Show local graph"), icon: "graph", shortcut: "", run: () => win.showPanel("graph") },
+            { title: qsTr("Collapse all headings"), icon: "foldAll", shortcut: "", available: () => editor.showNote, run: () => editor.foldAll() },
+            { title: qsTr("Expand all headings"), icon: "chevronDown", shortcut: "", available: () => editor.showNote, run: () => editor.unfoldAll() },
+            { title: qsTr("Formatting cheatsheet"), icon: "help", shortcut: "F1", run: () => cheatsheet.open() },
+            { title: qsTr("Settings"), icon: "gear", shortcut: "Ctrl+,", run: () => settings.open() },
+            { title: qsTr("Use wallpaper colours"), icon: "gear", shortcut: "", available: () => Prefs.colors !== "wallpaper", run: () => Prefs.colors = "wallpaper" },
+            { title: qsTr("Use Tokyo Night colours"), icon: "gear", shortcut: "", available: () => Prefs.colors === "wallpaper", run: () => Prefs.colors = "tokyonight" },
+            { title: qsTr("Change notes folder…"), icon: "folder", shortcut: "", run: () => settings.open() },
+            { title: qsTr("Paste image or file as attachment"), icon: "paste", shortcut: "Ctrl+V", available: () => editor.showNote, run: () => { if (editor.mode === "read") editor.setMode(editor.lastEditMode); Qt.callLater(() => { if (!editor.pasteSmart()) snack.show(qsTr("No image or file on the clipboard")) }) } }
         ]
     }
 
     QuickSwitcher {
         id: switcher
-        onChosen: (path) => { sidebar.reveal(path); win.openNote(path) }
+        onChosen: (path, newTab) => { sidebar.reveal(path); win.openNote(path, newTab || switcher.openInNewTab) }
         onCreateRequested: (name) => {
             const p = NoteStore.createNamedNote(name, "")
             if (p !== "") {
                 sidebar.reveal(p)
-                if (editor.mode === "read") editor.setMode("edit")
-                win.openNote(p)
+                if (editor.mode === "read") editor.setMode(editor.lastEditMode)
+                win.openNote(p, switcher.openInNewTab)
             }
         }
     }
@@ -293,7 +461,15 @@ ApplicationWindow {
     Connections {
         target: NoteStore
         function onErrorOccurred(message) { snack.show(message) }
+        function onPathRemoved(p) {
+            for (let i = win.tabs.length - 1; i >= 0; --i) {
+                const t = win.tabs[i]
+                if (t === p || t.startsWith(p + "/")) win.closeTab(i)
+            }
+        }
         function onPathMoved(oldPath, newPath) {
+            const moved = win.tabs.map(t => (t === oldPath || t.startsWith(oldPath + "/")) ? newPath + t.substring(oldPath.length) : t)
+            if (JSON.stringify(moved) !== JSON.stringify(win.tabs)) { win.tabs = moved; win.saveTabs() }
             const s = sidebar.selectedPath
             if (s === oldPath || s.startsWith(oldPath + "/"))
                 sidebar.selectedPath = newPath + s.substring(oldPath.length)
@@ -313,19 +489,21 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.openDaily(win.todayIso()) }
     Shortcut { sequence: "Ctrl+\\"; onActivated: win.sidebarShown = !win.sidebarShown }
     Shortcut { sequence: "F2"; enabled: editor.path !== ""; onActivated: editor.focusTitle() }
-    Shortcut { sequence: "Ctrl+W"; enabled: editor.path !== ""; onActivated: editor.closeNote() }
+    Shortcut { sequence: "Ctrl+W"; enabled: win.tabs.length > 0; onActivated: win.closeTab(win.currentTab) }
+    Shortcut { sequence: "Ctrl+T"; onActivated: win.newTab() }
+    Shortcut { sequences: ["Ctrl+Tab", "Ctrl+PgDown"]; onActivated: win.cycleTab(1) }
+    Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab", "Ctrl+PgUp"]; onActivated: win.cycleTab(-1) }
+    Shortcut { sequence: "Ctrl+G"; onActivated: win.openGraph() }
+    Shortcut { sequences: ["F1", "Ctrl+/"]; onActivated: cheatsheet.open() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: settings.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
-    Shortcut { sequence: "Ctrl+E"; enabled: editor.path !== ""; onActivated: editor.setMode(editor.mode === "edit" ? "read" : "edit") }
-    Shortcut { sequence: "Ctrl+Shift+E"; enabled: editor.path !== ""; onActivated: editor.setMode(editor.mode === "split" ? "edit" : "split") }
+    Shortcut { sequence: "Ctrl+E"; enabled: editor.path !== ""; onActivated: editor.setMode(editor.mode === "read" ? editor.lastEditMode : "read") }
+    Shortcut { sequence: "Ctrl+Shift+E"; enabled: editor.path !== ""; onActivated: editor.setMode(editor.mode === "split" ? editor.lastEditMode : "split") }
 
     onClosing: editor.save()
 
     Component.onCompleted: {
-        const last = NoteStore.setting("lastNote", "")
-        if (last !== "" && NoteStore.exists(last) && !NoteStore.isDir(last)) {
-            sidebar.selectedPath = last
-            sidebar.reveal(last)
-            editor.open(last)
-        }
+        ColorScheme.refresh()
+        restoreTabs()
     }
 }

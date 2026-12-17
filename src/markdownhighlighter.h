@@ -4,7 +4,9 @@
 #include <QQuickTextDocument>
 #include <QRegularExpression>
 #include <QSyntaxHighlighter>
+#include <QSet>
 #include <QTextCharFormat>
+#include <QTimer>
 
 // Source-mode Markdown highlighting for a QML TextArea/TextEdit.
 class MarkdownHighlighter : public QSyntaxHighlighter
@@ -12,6 +14,10 @@ class MarkdownHighlighter : public QSyntaxHighlighter
     Q_OBJECT
     Q_PROPERTY(QQuickTextDocument *textDocument READ textDocument WRITE setTextDocument NOTIFY textDocumentChanged)
     Q_PROPERTY(int baseFontSize READ baseFontSize WRITE setBaseFontSize NOTIFY baseFontSizeChanged)
+    Q_PROPERTY(bool livePreview READ livePreview WRITE setLivePreview NOTIFY livePreviewChanged)
+    Q_PROPERTY(QString notePath READ notePath WRITE setNotePath NOTIFY notePathChanged)
+    Q_PROPERTY(qreal contentWidth READ contentWidth WRITE setContentWidth NOTIFY contentWidthChanged)
+    Q_PROPERTY(QStringList folded READ folded WRITE setFolded NOTIFY foldedChanged)
 
 public:
     explicit MarkdownHighlighter(QObject *parent = nullptr);
@@ -22,15 +28,48 @@ public:
     int baseFontSize() const { return m_baseSize; }
     void setBaseFontSize(int px);
 
+    static void setStore(class NoteStore *store) { s_store = store; }
+
+    bool livePreview() const { return m_live; }
+    void setLivePreview(bool on);
+    QString notePath() const { return m_notePath; }
+    void setNotePath(const QString &p);
+    qreal contentWidth() const { return m_contentWidth; }
+    void setContentWidth(qreal w);
+    QStringList folded() const { return m_folded; }
+    void setFolded(const QStringList &keys);
+
+    // Live preview: lines touched by [start, end] show their raw Markdown
+    Q_INVOKABLE void setActiveRange(int startPos, int endPos);
+    Q_INVOKABLE int blockAt(int pos) const;
+    // Things to draw over hidden markup: [{type, pos, block, ...}]
+    Q_INVOKABLE QVariantList decorations() const;
+    // Folding: re-apply after edits; key of the fold hiding pos ("" if visible)
+    Q_INVOKABLE void applyFolds();
+    Q_INVOKABLE QString foldHiding(int pos) const;
+
 signals:
     void textDocumentChanged();
     void baseFontSizeChanged();
+    void livePreviewChanged();
+    void notePathChanged();
+    void contentWidthChanged();
+    void foldedChanged();
+    void layoutChanged();
 
 protected:
     void highlightBlock(const QString &text) override;
 
 private:
-    enum State { Normal = 0, InFence = 1 };
+    enum State { Normal = 0, InFence = 1, InFrontMatter = 2 };
+
+    struct Hide { int start; int length; qreal gap; };
+    void addHide(int start, int length, qreal gap = 0) { m_hides.append({start, length, gap}); }
+    void highlightImpl(const QString &text);
+    void applyLive(const QString &text);
+    bool isActiveBlock(int blockNumber) const;
+    QSize imageSize(const QString &spec) const;
+    QString resolveImage(const QString &spec) const;
 
     void buildFormats();
     void apply(int start, int length, const QTextCharFormat &fmt);
@@ -38,7 +77,20 @@ private:
     bool isFree(const QVector<bool> &mask, int start, int length) const;
     void mark(QVector<bool> &mask, int start, int length) const;
 
+    static class NoteStore *s_store;
     QPointer<QQuickTextDocument> m_quickDoc;
+    bool m_live = false;
+    int m_activeFirst = -1;
+    int m_activeLast = -1;
+    QString m_notePath;
+    qreal m_contentWidth = 600;
+    QStringList m_folded;
+    QVector<Hide> m_hides;
+    bool m_hrLine = false;
+    QString m_imageSpec;
+    mutable QHash<QString, QSize> m_imageSizes;
+    QSet<int> m_hiddenBlocks;
+    QTimer m_colorTimer; // lines inside folded sections (live preview)
     int m_baseSize = 16;
 
     QTextCharFormat m_heading[7];

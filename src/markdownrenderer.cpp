@@ -1,5 +1,6 @@
 #include "markdownrenderer.h"
 #include "notestore.h"
+#include "colorscheme.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -21,19 +22,34 @@
 NoteStore *MarkdownRenderer::s_store = nullptr;
 
 namespace {
-const QColor fg("#c0caf5");
-const QColor fgDim("#a9b1d6");
-const QColor muted("#565f89");
-const QColor blue("#7aa2f7");
-const QColor cyan("#7dcfff");
-const QColor purple("#bb9af7");
-const QColor green("#9ece6a");
-const QColor orange("#ff9e64");
-const QColor yellow("#e0af68");
-const QColor surface("#24283b");
-const QColor codeBg("#16161e");
-const QColor quoteBg(187, 154, 247, 22);
-const QColor outline("#3b4261");
+// Current palette (Tokyo Night, or turned towards the wallpaper by ColorScheme)
+QColor fg, fgDim, muted, blue, cyan, purple, green, orange, yellow, surface, codeBg, quoteBg, outline,
+    boxBorder, bgColor;
+
+QColor alpha(QColor c, int a)
+{
+    c.setAlpha(a);
+    return c;
+}
+
+void loadColors()
+{
+    fg = ColorScheme::color("text", "#c0caf5");
+    fgDim = ColorScheme::color("textDim", "#a9b1d6");
+    muted = ColorScheme::color("textFaint", "#565f89");
+    blue = ColorScheme::color("blue", "#7aa2f7");
+    cyan = ColorScheme::color("cyan", "#7dcfff");
+    purple = ColorScheme::color("purple", "#bb9af7");
+    green = ColorScheme::color("green", "#9ece6a");
+    orange = ColorScheme::color("orange", "#ff9e64");
+    yellow = ColorScheme::color("yellow", "#e0af68");
+    surface = ColorScheme::color("surfaceHigh", "#24283b");
+    codeBg = ColorScheme::color("bgDark", "#16161e");
+    outline = ColorScheme::color("outline", "#3b4261");
+    boxBorder = ColorScheme::color("textMuted", "#737aa2");
+    bgColor = ColorScheme::color("bg", "#1a1b26");
+    quoteBg = alpha(purple, 22);
+}
 
 const QStringList monoFamilies{QStringLiteral("JetBrains Mono"), QStringLiteral("Fira Code"),
                                QStringLiteral("Source Code Pro"), QStringLiteral("Hack"),
@@ -45,17 +61,54 @@ const QChar kMarkOpen(0xE000), kMarkClose(0xE001), kTagOpen(0xE002), kTagClose(0
 enum SentinelKind { Highlight, Tag };
 
 const int kTaskProperty = QTextFormat::UserProperty + 1; // 0 = open, 1 = done
+const int kHeadingProperty = QTextFormat::UserProperty + 2; // source heading ordinal
+const QChar kHeadOpen(0xE004), kHeadClose(0xE005);
+const QChar kLineBreak(0xE006); // line break inside a list item
 
-// M3-style checkbox images (drawn at 3x for HiDPI), cached on disk for the TextEdit
-QString checkboxUrl(bool checked)
+// fold chevrons (right = folded, down = open), drawn at 3x
+QString chevronUrl(bool folded)
 {
-    static QString urls[2];
-    QString &url = urls[checked ? 1 : 0];
+    static QHash<QString, QString> urls;
+    const QString key = QStringLiteral("%1-%2-%3").arg(folded).arg(blue.name().mid(1), muted.name().mid(1));
+    QString &url = urls[key];
     if (!url.isEmpty())
         return url;
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     QDir().mkpath(dir);
-    const QString path = dir + (checked ? QStringLiteral("/checkbox-on-v1.png") : QStringLiteral("/checkbox-off-v1.png"));
+    const QString path = dir + QStringLiteral("/fold-%1.png").arg(key);
+    if (!QFileInfo::exists(path)) {
+        const int s = 54;
+        QImage img(s, s, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::transparent);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        QPen pen(folded ? blue : muted, 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        QPainterPath c;
+        if (folded) {
+            c.moveTo(21, 13); c.lineTo(35, 27); c.lineTo(21, 41);
+        } else {
+            c.moveTo(13, 21); c.lineTo(27, 35); c.lineTo(41, 21);
+        }
+        p.drawPath(c);
+        p.end();
+        img.save(path);
+    }
+    url = QUrl::fromLocalFile(path).toString();
+    return url;
+}
+
+// M3-style checkbox images (drawn at 3x for HiDPI), cached on disk for the TextEdit
+QString checkboxUrl(bool checked)
+{
+    static QHash<QString, QString> urls;
+    const QString key = QStringLiteral("%1-%2-%3-%4").arg(checked).arg(blue.name().mid(1), bgColor.name().mid(1), boxBorder.name().mid(1));
+    QString &url = urls[key];
+    if (!url.isEmpty())
+        return url;
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QDir().mkpath(dir);
+    const QString path = dir + QStringLiteral("/checkbox-%1.png").arg(key);
     if (!QFileInfo::exists(path)) {
         const int s = 54; // 18px * 3
         QImage img(s, s, QImage::Format_ARGB32_Premultiplied);
@@ -65,9 +118,9 @@ QString checkboxUrl(bool checked)
         const QRectF box(4.5, 4.5, s - 9, s - 9);
         if (checked) {
             p.setPen(Qt::NoPen);
-            p.setBrush(QColor("#7aa2f7"));
+            p.setBrush(blue);
             p.drawRoundedRect(box, 13, 13);
-            QPen pen(QColor("#1a1b26"), 6.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            QPen pen(bgColor, 6.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
             p.setPen(pen);
             p.setBrush(Qt::NoBrush);
             QPainterPath tick;
@@ -76,7 +129,7 @@ QString checkboxUrl(bool checked)
             tick.lineTo(39.5, 18.5);
             p.drawPath(tick);
         } else {
-            p.setPen(QPen(QColor("#737aa2"), 5));
+            p.setPen(QPen(boxBorder, 5));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(box.adjusted(1.5, 1.5, -1.5, -1.5), 11, 11);
         }
@@ -234,6 +287,9 @@ MarkdownRenderer::MarkdownRenderer(QObject *parent)
 {
     m_timer.setSingleShot(true);
     connect(&m_timer, &QTimer::timeout, this, &MarkdownRenderer::render);
+    // follow wallpaper colours (re-render once the fade has settled)
+    if (ColorScheme *cs = ColorScheme::instance())
+        connect(cs, &ColorScheme::colorsChanged, this, [this] { m_timer.start(150); });
 }
 
 void MarkdownRenderer::setTextDocument(QQuickTextDocument *doc)
@@ -270,6 +326,15 @@ void MarkdownRenderer::setBaseFontSize(int px)
     m_baseSize = px;
     m_timer.start(0);
     emit baseFontSizeChanged();
+}
+
+void MarkdownRenderer::setFolded(const QStringList &keys)
+{
+    if (keys == m_folded)
+        return;
+    m_folded = keys;
+    m_timer.start(0);
+    emit foldedChanged();
 }
 
 void MarkdownRenderer::setContentWidth(qreal w)
@@ -359,12 +424,83 @@ QString MarkdownRenderer::transformInline(const QString &segment) const
     return out;
 }
 
-QString MarkdownRenderer::preprocess(const QString &md) const
+QString MarkdownRenderer::preprocess(const QString &md)
 {
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```+|~~~+)"));
     static const QRegularExpression codeSpanRe(QStringLiteral("(`+)(.+?)\\1"));
+    static const QRegularExpression atxRe(QStringLiteral("^( {0,3}#{1,6})(\\s+)(.*?)\\s*#*\\s*$"));
+    static const QRegularExpression setext1(QStringLiteral("^ {0,3}=+\\s*$"));
+    static const QRegularExpression setext2(QStringLiteral("^ {0,3}-+\\s*$"));
+    static const QRegularExpression listOrQuote(QStringLiteral("^\\s*([-*+>]|\\d+[.)])\\s"));
 
     QStringList lines = md.split(QLatin1Char('\n'));
+    m_headingKeys.clear();
+
+    // Pass 1: find headings (same rules as the outline), mark them, and drop
+    // the content under folded ones.
+    {
+        int start = 0;
+        if (!lines.isEmpty() && lines.first().trimmed() == QLatin1String("---"))
+            for (int j = 1; j < lines.size(); ++j)
+                if (lines[j].trimmed() == QLatin1String("---") || lines[j].trimmed() == QLatin1String("...")) {
+                    start = j + 1;
+                    break;
+                }
+        QStringList kept = lines.mid(0, start);
+        bool inFence = false;
+        int foldLevel = 0; // >0 while skipping content under a folded heading
+        for (int i = start; i < lines.size(); ++i) {
+            const QString &line = lines[i];
+            int level = 0;
+            QString text;
+            bool setext = false;
+            if (fenceRe.match(line).hasMatch()) {
+                inFence = !inFence;
+            } else if (!inFence) {
+                if (const auto m = atxRe.match(line); m.hasMatch()) {
+                    level = m.captured(1).trimmed().size();
+                    text = m.captured(3);
+                } else if (i + 1 < lines.size() && !line.trimmed().isEmpty() && !listOrQuote.match(line).hasMatch()
+                           && (i == start || lines[i - 1].trimmed().isEmpty())) {
+                    if (setext1.match(lines[i + 1]).hasMatch())
+                        level = 1;
+                    else if (setext2.match(lines[i + 1]).hasMatch())
+                        level = 2;
+                    if (level > 0) {
+                        text = line.trimmed();
+                        setext = true;
+                    }
+                }
+            }
+            if (level > 0) {
+                const int ordinal = m_headingKeys.size();
+                const QString key = QString::number(level) + QLatin1Char('|') + text.trimmed();
+                m_headingKeys << key;
+                if (foldLevel > 0 && level <= foldLevel)
+                    foldLevel = 0;
+                if (foldLevel > 0) {
+                    if (setext)
+                        ++i;
+                    continue; // nested heading inside a folded section
+                }
+                const QString marker = kHeadOpen + QString::number(ordinal) + kHeadClose + QLatin1Char(' ');
+                if (setext) {
+                    kept << marker + line.trimmed() << lines[i + 1];
+                    ++i;
+                } else {
+                    const auto m = atxRe.match(line);
+                    kept << m.captured(1) + QLatin1Char(' ') + marker + m.captured(3);
+                }
+                if (m_folded.contains(key))
+                    foldLevel = level;
+                continue;
+            }
+            if (foldLevel > 0)
+                continue;
+            kept << line;
+        }
+        lines = kept;
+    }
 
     // YAML front matter -> shown as a yaml code block
     if (!lines.isEmpty() && lines.first().trimmed() == QLatin1String("---")) {
@@ -377,11 +513,14 @@ QString MarkdownRenderer::preprocess(const QString &md) const
         }
     }
 
+    static const QRegularExpression listItemRe(QStringLiteral("^\\s*([-*+]|\\d+[.)])\\s"));
     QStringList out;
     out.reserve(lines.size());
     bool inFence = false;
+    bool inList = false;
     QChar fenceChar;
-    for (const QString &line : std::as_const(lines)) {
+    for (int li = 0; li < lines.size(); ++li) {
+        const QString &line = lines[li];
         const auto fm = fenceRe.match(line);
         if (fm.hasMatch()) {
             const QChar c = fm.captured(1).at(0);
@@ -400,9 +539,18 @@ QString MarkdownRenderer::preprocess(const QString &md) const
         }
         // transform only outside inline code spans
         QString result;
-        // Obsidian-style: a single newline is a line break (trailing "  ")
-        const bool hardBreak = !line.trimmed().isEmpty() && !line.endsWith(QLatin1String("  "))
+        // Obsidian-style: a single newline is a line break (trailing "  ").
+        // Inside a list item Qt's importer would turn that into a new list entry
+        // (with its own bullet/checkbox), so use an inline <br> there instead.
+        if (listItemRe.match(line).hasMatch())
+            inList = true;
+        else if (line.trimmed().isEmpty())
+            inList = false;
+        const bool hardBreak = !m_strict && !line.trimmed().isEmpty() && !line.endsWith(QLatin1String("  "))
                                && !line.endsWith(QLatin1Char('\\'));
+        const QString next = li + 1 < lines.size() ? lines[li + 1] : QString();
+        const bool breakInList = inList && !next.trimmed().isEmpty() && !listItemRe.match(next).hasMatch()
+                                 && !next.trimmed().startsWith(QLatin1Char('#'));
         int last = 0;
         for (auto it = codeSpanRe.globalMatch(line); it.hasNext();) {
             const auto m = it.next();
@@ -412,7 +560,7 @@ QString MarkdownRenderer::preprocess(const QString &md) const
         }
         result += transformInline(line.mid(last));
         if (hardBreak)
-            result += QStringLiteral("  ");
+            result += breakInList ? QString(kLineBreak) : QStringLiteral("  ");
         out << result;
     }
     return out.join(QLatin1Char('\n'));
@@ -425,10 +573,10 @@ void MarkdownRenderer::applySentinels(QTextDocument *doc, QChar open, QChar clos
     QTextCharFormat fmt;
     if (kind == Highlight) {
         fmt.setForeground(yellow);
-        fmt.setBackground(QColor(224, 175, 104, 50));
+        fmt.setBackground(alpha(yellow, 50));
     } else {
         fmt.setForeground(cyan);
-        fmt.setBackground(QColor(125, 207, 255, 30));
+        fmt.setBackground(alpha(cyan, 30));
     }
 
     int from = 0;
@@ -565,15 +713,15 @@ void MarkdownRenderer::style(QTextDocument *doc) const
                     target = target.section(QLatin1Char('#'), 0, 0);
                     const bool resolved = target.isEmpty()
                         || (s_store && !s_store->resolveWikiLink(target, m_notePath).isEmpty());
-                    lf.setForeground(resolved ? purple : QColor(187, 154, 247, 140));
+                    lf.setForeground(resolved ? purple : alpha(purple, 140));
                     lf.setFontUnderline(true);
-                    lf.setUnderlineColor(resolved ? QColor(187, 154, 247, 90) : QColor(187, 154, 247, 50));
+                    lf.setUnderlineColor(resolved ? alpha(purple, 90) : alpha(purple, 50));
                     lf.setUnderlineStyle(resolved ? QTextCharFormat::SingleUnderline
                                                   : QTextCharFormat::DashUnderline);
                 } else {
                     lf.setForeground(blue);
                     lf.setFontUnderline(true);
-                    lf.setUnderlineColor(QColor(122, 162, 247, 110));
+                    lf.setUnderlineColor(alpha(blue, 110));
                 }
                 spans.append({f.position(), f.length(), lf});
             } else if (!code && cf.fontFixedPitch()) {
@@ -620,6 +768,16 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         }
     };
     styleFrames(doc->rootFrame());
+
+    // line breaks inside list items -> line separator within the same block
+    for (QTextCursor c = doc->find(QString(kLineBreak)); !c.isNull(); c = doc->find(QString(kLineBreak), c)) {
+        const int at = c.selectionStart();
+        c.setPosition(at);
+        c.setPosition(at + 1, QTextCursor::KeepAnchor);
+        if (doc->characterAt(at + 1) == QLatin1Char(' '))
+            c.setPosition(at + 2, QTextCursor::KeepAnchor);
+        c.insertText(QString(QChar::LineSeparator));
+    }
 
     applySentinels(doc, kMarkOpen, kMarkClose, Highlight);
     applySentinels(doc, kTagOpen, kTagClose, Tag);
@@ -728,6 +886,41 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         c.insertText(QStringLiteral("  "), gap);
     }
 
+    // fold chevrons on headings
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (b.blockFormat().headingLevel() <= 0)
+            continue;
+        const QString t = b.text();
+        const int a = t.indexOf(kHeadOpen);
+        const int z = t.indexOf(kHeadClose);
+        if (a < 0 || z < a)
+            continue;
+        const int ordinal = t.mid(a + 1, z - a - 1).toInt();
+        const bool folded = m_folded.contains(m_headingKeys.value(ordinal));
+        QTextCursor c(doc);
+        c.setPosition(b.position() + a);
+        c.setPosition(b.position() + z + 1, QTextCursor::KeepAnchor);
+        if (z + 1 < t.size() && t.at(z + 1) == QLatin1Char(' '))
+            c.setPosition(b.position() + z + 2, QTextCursor::KeepAnchor);
+        c.removeSelectedText();
+        QTextImageFormat chev;
+        chev.setName(chevronUrl(folded));
+        chev.setWidth(18);
+        chev.setHeight(18);
+        chev.setVerticalAlignment(QTextCharFormat::AlignMiddle);
+        chev.setAnchor(true);
+        chev.setAnchorHref(QStringLiteral("fold:%1").arg(ordinal));
+        c.insertImage(chev);
+        QTextCharFormat gap = c.charFormat();
+        gap.setAnchor(false);
+        gap.setAnchorHref(QString());
+        c.insertText(QStringLiteral(" "), gap);
+        QTextBlockFormat bf = b.blockFormat();
+        bf.setProperty(kHeadingProperty, ordinal);
+        QTextCursor bc(b);
+        bc.setBlockFormat(bf);
+    }
+
     cur.endEditBlock();
 }
 
@@ -738,6 +931,7 @@ void MarkdownRenderer::render()
     QTextDocument *doc = m_quickDoc->textDocument();
     if (!doc)
         return;
+    loadColors();
     doc->setMarkdown(preprocess(m_markdown), QTextDocument::MarkdownDialectGitHub);
     style(doc);
     emit rendered();
@@ -763,10 +957,16 @@ QVariantList MarkdownRenderer::headingPositions() const
     QVariantList out;
     if (!m_quickDoc)
         return out;
+    // indexed by source heading ordinal; -1 for headings hidden by a fold
+    for (int i = 0; i < m_headingKeys.size(); ++i)
+        out << -1;
     QTextDocument *doc = m_quickDoc->textDocument();
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
-        if (b.blockFormat().headingLevel() > 0)
-            out << b.position();
+        if (b.blockFormat().hasProperty(kHeadingProperty)) {
+            const int o = b.blockFormat().intProperty(kHeadingProperty);
+            if (o >= 0 && o < out.size())
+                out[o] = b.position();
+        }
     return out;
 }
 

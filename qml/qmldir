@@ -1,4 +1,5 @@
 singleton Theme 1.0 Theme.qml
+singleton Prefs 1.0 Prefs.qml
 Icon 1.0 Icon.qml
 IconButton 1.0 IconButton.qml
 FilledButton 1.0 FilledButton.qml
@@ -21,3 +22,8 @@ OutlinePanel 1.0 OutlinePanel.qml
 RightPanel 1.0 RightPanel.qml
 CalendarPopup 1.0 CalendarPopup.qml
 CommandPalette 1.0 CommandPalette.qml
+GraphView 1.0 GraphView.qml
+TabStrip 1.0 TabStrip.qml
+Cheatsheet 1.0 Cheatsheet.qml
+MSwitch 1.0 MSwitch.qml
+SettingsPage 1.0 SettingsPage.qml

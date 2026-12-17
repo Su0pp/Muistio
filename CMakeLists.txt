@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.4.0 LANGUAGES CXX)
+project(muistio VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,6 +12,7 @@ qt_add_executable(muistio
     src/notestore.h src/notestore.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp
+    src/colorscheme.h src/colorscheme.cpp
 )
 
 qt_add_resources(muistio "muistio_qml"
@@ -42,6 +43,12 @@ qt_add_resources(muistio "muistio_qml"
         qml/RightPanel.qml
         qml/CalendarPopup.qml
         qml/CommandPalette.qml
+        qml/GraphView.qml
+        qml/TabStrip.qml
+        qml/Cheatsheet.qml
+        qml/Prefs.qml
+        qml/MSwitch.qml
+        qml/SettingsPage.qml
 )
 
 target_compile_definitions(muistio PRIVATE PROJECT_VERSION_STR="${PROJECT_VERSION}")

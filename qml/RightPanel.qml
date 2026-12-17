@@ -27,7 +27,8 @@ Item {
 
         Repeater {
             model: [ { key: "links", text: qsTr("Links"), icon: "backlink" },
-                     { key: "outline", text: qsTr("Outline"), icon: "outline" } ]
+                     { key: "outline", text: qsTr("Outline"), icon: "outline" },
+                     { key: "graph", text: qsTr("Graph"), icon: "graph" } ]
             delegate: Item {
                 id: seg
                 required property var modelData
@@ -84,6 +85,20 @@ Item {
         notePath: rp.notePath
         onOpenNote: (path) => rp.openNote(path)
         onFollowLink: (link) => rp.followLink(link)
+    }
+
+    GraphView {
+        anchors.top: header.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 8
+        visible: rp.tab === "graph"
+        local: true
+        compact: true
+        centerPath: rp.notePath
+        onOpenNote: (path, newTab) => rp.openNote(path)
+        onCreateNote: (name) => rp.followLink("wiki:" + encodeURIComponent(name))
     }
 
     OutlinePanel {

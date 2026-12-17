@@ -1,29 +1,35 @@
 pragma Singleton
 import QtQuick
+import Muistio
 
 // Tokyo Night palette + Material 3 Expressive shape scale
 QtObject {
-    readonly property color bg0: "#16161e"
-    readonly property color bg: "#1a1b26"
-    readonly property color surface: "#1f2335"
-    readonly property color surfaceHi: "#24283b"
-    readonly property color surfaceHi2: "#292e42"
-    readonly property color outline: "#3b4261"
-    readonly property color selection: "#283457"
-    readonly property color selectionStrong: "#33467c"
+    // Colours come from ColorScheme: Tokyo Night, or turned towards the wallpaper
+    // (the same engine as Kansio and Kuva, so the apps always match).
+    readonly property var c: ColorScheme.colors
+    readonly property color bg0: c.bgDark
+    readonly property color bg: c.bg
+    readonly property color surface: c.surface
+    readonly property color surfaceHi: c.surfaceHigh
+    readonly property color surfaceHi2: c.surfaceHighest
+    readonly property color outline: c.outline
+    readonly property color outlineDim: c.outlineDim
+    readonly property color selection: Qt.darker(c.primaryContainer, 1.18)
+    readonly property color selectionStrong: c.primaryContainer
 
-    readonly property color fg: "#c0caf5"
-    readonly property color fgDim: "#a9b1d6"
-    readonly property color muted: "#565f89"
-    readonly property color onAccent: "#1a1b26"
+    readonly property color fg: c.text
+    readonly property color fgDim: c.textDim
+    readonly property color textMuted: c.textMuted
+    readonly property color muted: c.textFaint
+    readonly property color onAccent: c.primaryText
 
-    readonly property color blue: "#7aa2f7"
-    readonly property color cyan: "#7dcfff"
-    readonly property color purple: "#bb9af7"
-    readonly property color green: "#9ece6a"
-    readonly property color orange: "#ff9e64"
-    readonly property color yellow: "#e0af68"
-    readonly property color red: "#f7768e"
+    readonly property color blue: c.blue
+    readonly property color cyan: c.cyan
+    readonly property color purple: c.purple
+    readonly property color green: c.green
+    readonly property color orange: c.orange
+    readonly property color yellow: c.yellow
+    readonly property color red: c.red
 
     // shape scale
     readonly property real radiusS: 8

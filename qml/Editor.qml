@@ -14,13 +14,111 @@ Item {
     property int words: 0
     property int chars: 0
     property var cursorMemory: ({})
+    property var scrollMemory: ({})
+    property bool graphActive: false
+    readonly property bool showNote: path !== "" && !graphActive
 
-    // "edit" | "read" | "split"
-    property string mode: NoteStore.setting("viewMode", "edit")
+    // tabs (owned by Main)
+    property var tabs: []
+    property int currentTab: -1
+    signal tabActivated(int index)
+    signal tabClosed(int index)
+    signal newTabRequested()
+    signal graphOpen(string path, bool newTab)
+    signal graphCreate(string name)
+    signal showCheatsheet()
+    signal appShortcut(string id)
+
+    // Text widgets treat some of our shortcuts as editing keys (on Linux Ctrl+E
+    // is "end of line"), so catch them before the text item does.
+    function handleAppKey(event) {
+        const ctrl = event.modifiers & Qt.ControlModifier
+        const shift = event.modifiers & Qt.ShiftModifier
+        let id = ""
+        if (ctrl && event.key === Qt.Key_E) id = shift ? "split" : "toggleRead"
+        else if (ctrl && !shift && event.key === Qt.Key_T) id = "newTab"
+        else if (ctrl && !shift && event.key === Qt.Key_W) id = "closeTab"
+        else if (ctrl && !shift && event.key === Qt.Key_G) id = "graph"
+        else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown)) id = "nextTab"
+        else if (ctrl && (event.key === Qt.Key_Backtab || event.key === Qt.Key_PageUp)) id = "prevTab"
+        else if (event.key === Qt.Key_F1 || (ctrl && event.key === Qt.Key_Slash)) id = "help"
+        else if (ctrl && event.key === Qt.Key_Comma) id = "settings"
+        if (id === "") return false
+        if (id === "toggleRead") setMode(mode === "read" ? lastEditMode : "read")
+        else if (id === "split") setMode(mode === "split" ? lastEditMode : "split")
+        else appShortcut(id)
+        event.accepted = true
+        return true
+    }
+
+    // ------------------------------------------------------------ folding
+    property var folded: []
+    function foldSettingKey() { return "folds/" + path.substring(NoteStore.rootPath.length + 1) }
+    function loadFolds() {
+        if (path === "") { folded = []; return }
+        const v = NoteStore.setting(foldSettingKey(), [])
+        folded = typeof v === "string" ? (v === "" ? [] : [v]) : Array.prototype.slice.call(v || [])
+    }
+    function saveFolds() { if (path !== "") NoteStore.setSetting(foldSettingKey(), folded) }
+    function toggleFold(key) {
+        const f = folded.slice()
+        const i = f.indexOf(key)
+        if (i >= 0) f.splice(i, 1); else f.push(key)
+        folded = f
+        saveFolds()
+    }
+    function foldAll() {
+        if (mode === "edit" || mode === "split") setMode("live")
+        folded = headings.map(h => h.level + "|" + h.text.trim())
+        saveFolds()
+    }
+    function unfoldAll() { folded = []; saveFolds() }
+
+    // ------------------------------------------------------ attachments
+    function pasteSmart() {
+        const t = NoteStore.pasteClipboardAttachment(path)
+        if (t !== "") { insertAtCursor(t); return true }
+        return false
+    }
+
+    // "live" (live preview) | "edit" (source) | "split" | "read"
+    property string mode: NoteStore.setting("viewMode", "live")
+    readonly property string lastEditMode: Prefs.editMode
+    readonly property bool previewShown: mode === "read" || mode === "split"
+    readonly property bool editing: mode === "live" || mode === "edit"
+
+    // live preview bookkeeping
+    property var decos: []
+    property int layoutRev: 0
+    property int activeFirst: -1
+    property int activeLast: -1
+    property string pendingLink: ""
+    function bumpLayout() { Qt.callLater(() => layoutRev++) }
+    function refreshDecos() { decoTimer.restart() }
+    function updateActive() {
+        if (mode !== "live") return
+        if (!area.activeFocus) {
+            activeFirst = activeLast = -1
+            hl.setActiveRange(-1, -1)
+            return
+        }
+        const a = area.selectionStart, b = area.selectionEnd
+        activeFirst = hl.blockAt(a)
+        activeLast = hl.blockAt(b)
+        hl.setActiveRange(a, b)
+    }
+    function toggleCharAt(p) {
+        const c = area.text.charAt(p)
+        if (c !== " " && c !== "x" && c !== "X") return
+        const keep = area.cursorPosition
+        area.remove(p, p + 1)
+        area.insert(p, c === " " ? "x" : " ")
+        area.cursorPosition = keep
+    }
     property string previewText: ""
     property bool syncingScroll: false
 
-    readonly property real maxTextWidth: 760
+    readonly property real maxTextWidth: Prefs.lineWidth > 0 ? Prefs.lineWidth : 100000
     readonly property real sidePad: Math.max(28, (flick.width - maxTextWidth) / 2)
 
     signal toggleSidebar()
@@ -33,6 +131,7 @@ Item {
 
     // ---------------------------------------------------------- outline
     property var headings: []
+    property int pendingHeading: -1
     property int activeHeading: -1
 
     function updateOutline() {
@@ -56,8 +155,27 @@ Item {
             flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, area.y + r.y - 16))
             area.forceActiveFocus()
         }
-        if (mode !== "edit")
-            Qt.callLater(() => preview.scrollToHeading(i))
+        if (mode !== "edit" && mode !== "split") {
+            // unfold any folded ancestor so the heading is visible
+            let minLevel = headings[i].level
+            const f = folded.slice()
+            for (let j = i - 1; j >= 0 && minLevel > 1; --j) {
+                if (headings[j].level < minLevel) {
+                    minLevel = headings[j].level
+                    const k = headings[j].level + "|" + headings[j].text.trim()
+                    const at = f.indexOf(k)
+                    if (at >= 0) f.splice(at, 1)
+                }
+            }
+            if (f.length !== folded.length) {
+                folded = f
+                saveFolds()
+                if (mode === "read") pendingHeading = i   // scroll once the preview has re-rendered
+                else Qt.callLater(() => goToHeading(i))
+            } else if (mode === "read") {
+                Qt.callLater(() => preview.scrollToHeading(i))
+            }
+        }
         activeHeading = i
     }
     function goToHeadingText(t) {
@@ -67,7 +185,8 @@ Item {
             if (norm(headings[i].text) === want) { goToHeading(i); return true }
         return false
     }
-    Timer { id: outlineTimer; interval: 300; onTriggered: ed.updateOutline() }
+    Timer { id: outlineTimer; interval: 300; onTriggered: { ed.updateOutline(); if (ed.mode === "live") hl.applyFolds() } }
+    Timer { id: decoTimer; interval: 90; onTriggered: { ed.decos = ed.mode === "live" ? hl.decorations() : []; ed.bumpLayout() } }
     Connections {
         target: preview.flick
         function onContentYChanged() { if (ed.mode === "read") ed.updateActiveHeading() }
@@ -166,7 +285,11 @@ Item {
         if (m === mode) return
         mode = m
         NoteStore.setSetting("viewMode", m)
-        if (m !== "edit") previewText = area.text
+        if (m === "edit" || m === "live") {
+            Prefs.editMode = m
+        }
+        if (m === "read" || m === "split") previewText = area.text
+        if (m === "live") { refreshDecos(); Qt.callLater(updateActive) }
         Qt.callLater(updateActiveHeading)
         Qt.callLater(() => {
             if (path === "") return
@@ -191,8 +314,11 @@ Item {
         if (path !== "") {
             save()
             cursorMemory[path] = area.cursorPosition
+            scrollMemory[path] = flick.contentY
         }
         loading = true
+        decos = []                // overlays belong to the previous note
+        activeFirst = activeLast = -1
         path = p
         area.text = NoteStore.readNote(p)
         savedText = area.text
@@ -200,6 +326,8 @@ Item {
         area.cursorPosition = (c !== undefined && c <= area.length) ? c : 0
         flick.contentY = 0
         preview.flick.contentY = 0
+        const sy = scrollMemory[p]
+        if (sy !== undefined) Qt.callLater(() => { if (path === p) flick.contentY = Math.min(sy, Math.max(0, flick.contentHeight - flick.height)) })
         previewText = area.text
         loading = false
         dirty = false
@@ -208,6 +336,8 @@ Item {
         NoteStore.addRecent(p)
         updateStats()
         updateOutline()
+        loadFolds()
+        refreshDecos()
         acActive = false
         if (findBar.visible) Qt.callLater(() => runFind(0, true))
     }
@@ -224,6 +354,7 @@ Item {
 
     function closeNote() {
         save()
+        decos = []
         loading = true
         path = ""
         area.text = ""
@@ -326,29 +457,27 @@ Item {
             onClicked: ed.toggleSidebar()
         }
 
-        Text {
+        TabStrip {
             Layout.fillWidth: true
-            Layout.leftMargin: 8
-            visible: ed.path !== ""
-            text: {
-                const rel = ed.path === "" ? "" : NoteStore.relativeFolder(ed.path)
-                return rel === "" ? qsTr("Notes") : qsTr("Notes") + "  ›  " + rel.split("/").join("  ›  ")
-            }
-            elide: Text.ElideMiddle
-            color: Theme.muted
-            font.pixelSize: 13
+            Layout.leftMargin: 4
+            Layout.rightMargin: 8
+            Layout.preferredHeight: 40
+            tabs: ed.tabs
+            current: ed.currentTab
+            onActivate: (i) => ed.tabActivated(i)
+            onCloseTab: (i) => ed.tabClosed(i)
+            onNewTab: ed.newTabRequested()
         }
-        Item { Layout.fillWidth: true; visible: ed.path === "" }
 
         ModeSwitch {
-            visible: ed.path !== ""
+            visible: ed.showNote
             Layout.rightMargin: 8
             current: ed.mode
             onPicked: (key) => ed.setMode(key)
         }
 
         Icon {
-            visible: ed.path !== "" && (NoteStore.pinned, NoteStore.isPinned(ed.path))
+            visible: ed.showNote && (NoteStore.pinned, NoteStore.isPinned(ed.path))
             name: "pin"
             size: 16
             color: Theme.orange
@@ -356,7 +485,7 @@ Item {
         }
 
         IconButton {
-            visible: ed.path !== ""
+            visible: ed.showNote
             icon: "panelRight"
             checked: ed.linksShown
             tooltip: ed.linksShown ? qsTr("Hide links (Ctrl+Shift+B)") : qsTr("Show links (Ctrl+Shift+B)")
@@ -365,7 +494,7 @@ Item {
 
         // save state chip
         Rectangle {
-            visible: ed.path !== ""
+            visible: ed.showNote
             Layout.preferredHeight: 28
             Layout.preferredWidth: stateRow.implicitWidth + 24
             radius: 14
@@ -382,6 +511,7 @@ Item {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
+                    visible: ed.width > 820
                     text: ed.dirty ? qsTr("Editing") : qsTr("Saved")
                     color: Theme.fgDim
                     font.pixelSize: 12
@@ -390,7 +520,7 @@ Item {
         }
 
         IconButton {
-            visible: ed.path !== ""
+            visible: ed.showNote
             icon: "more"
             tooltip: qsTr("More")
             onClicked: moreMenu.popup(this, 0, height + 4)
@@ -405,17 +535,38 @@ Item {
             onTriggered: NoteStore.togglePin(ed.path)
         }
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: ed.focusTitle() }
+        MAction { text: qsTr("Collapse all headings"); iconName: "foldAll"; onTriggered: ed.foldAll() }
+        MAction { text: qsTr("Expand all headings"); iconName: "chevronDown"; hidden: ed.folded.length === 0; onTriggered: ed.unfoldAll() }
+        MAction { text: qsTr("Formatting cheatsheet"); iconName: "help"; onTriggered: ed.showCheatsheet() }
+        MAction { text: qsTr("Settings"); iconName: "gear"; onTriggered: ed.appShortcut("settings") }
         MAction { text: qsTr("Show in file manager"); iconName: "external"; onTriggered: NoteStore.showInFileManager(ed.path) }
         MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
         MAction { text: qsTr("Move to trash"); iconName: "trash"; danger: true; onTriggered: ed.requestDelete(ed.path) }
     }
 
+    // ---------------------------------------------------------- breadcrumb
+    Text {
+        id: crumb
+        visible: ed.showNote
+        anchors.top: toolbar.bottom
+        anchors.topMargin: 14
+        x: title.x + 4
+        width: title.width - 8
+        text: {
+            const rel = ed.path === "" ? "" : NoteStore.relativeFolder(ed.path)
+            return rel === "" ? qsTr("Notes") : qsTr("Notes") + "  ›  " + rel.split("/").join("  ›  ")
+        }
+        elide: Text.ElideMiddle
+        color: Theme.muted
+        font.pixelSize: 12
+    }
+
     // --------------------------------------------------------------- title
     TextField {
         id: title
-        visible: ed.path !== ""
-        anchors.top: toolbar.bottom
-        anchors.topMargin: 20
+        visible: ed.showNote
+        anchors.top: crumb.bottom
+        anchors.topMargin: 2
         readonly property real pad: ed.mode === "read" ? preview.sidePad : ed.sidePad
         x: pad - 4
         width: (ed.mode === "split" ? ed.width / 2 : ed.width) - 2 * pad + 8
@@ -448,7 +599,7 @@ Item {
     // ---------------------------------------------------------------- body
     Flickable {
         id: flick
-        visible: ed.path !== "" && ed.mode !== "read"
+        visible: ed.showNote && ed.mode !== "read"
         anchors.top: title.bottom
         anchors.topMargin: 8
         anchors.left: parent.left
@@ -500,7 +651,7 @@ Item {
             selectedTextColor: Theme.fg
             placeholderText: qsTr("Start writing…")
             placeholderTextColor: Theme.muted
-            font.pixelSize: 16
+            font.pixelSize: Prefs.fontSize
             padding: 0
             topPadding: 8
             bottomPadding: 8
@@ -508,13 +659,21 @@ Item {
             selectByMouse: true
             background: null
 
-            cursorDelegate: Rectangle {
+            // TextEdit positions its own cursor item from a cached rectangle that
+            // doesn't follow live-preview re-layouts, so we draw the caret ourselves.
+            cursorDelegate: Item { width: 0; height: 0 }
+            Rectangle {
                 id: caret
+                readonly property rect cr: (ed.layoutRev, area.cursorPosition, area.positionToRectangle(area.cursorPosition))
+                x: cr.x
+                y: cr.y
                 width: 2
+                height: cr.height
                 radius: 1
+                z: 6
                 color: Theme.blue
                 property bool blinkOn: true
-                visible: area.cursorVisible && blinkOn
+                visible: area.cursorVisible && blinkOn && area.selectionStart === area.selectionEnd
                 Timer {
                     running: area.cursorVisible
                     repeat: true
@@ -528,16 +687,181 @@ Item {
             }
 
             MarkdownHighlighter {
+                id: hl
                 textDocument: area.textDocument
                 baseFontSize: area.font.pixelSize
+                livePreview: ed.mode === "live"
+                notePath: ed.path
+                contentWidth: area.width
+                folded: ed.folded
+                onLayoutChanged: { ed.bumpLayout(); ed.refreshDecos() }
+            }
+
+            onContentHeightChanged: ed.bumpLayout()
+            onWidthChanged: ed.bumpLayout()
+
+            // ---- live preview overlays: checkboxes, bullets, quote bars, rules, images, fold arrows
+            Repeater {
+                model: ed.mode === "live" && ed.showNote ? ed.decos : []
+                delegate: Item {
+                    id: deco
+                    required property var modelData
+                    readonly property rect r: (ed.layoutRev, modelData.pos <= area.length ? area.positionToRectangle(modelData.pos) : Qt.rect(0, -1000, 0, 0))
+                    readonly property bool lineActive: modelData.block >= ed.activeFirst && modelData.block <= ed.activeLast
+                    readonly property string kind: modelData.type
+                    x: 0; y: 0; width: 0; height: 0
+                    z: 5
+
+                    // checkbox
+                    Rectangle {
+                        visible: deco.kind === "task" && !deco.lineActive
+                        x: deco.r.x + 1
+                        y: deco.r.y + (deco.r.height - height) / 2
+                        width: 17; height: 17
+                        radius: deco.modelData.checked ? 6 : 5
+                        color: deco.modelData.checked ? Theme.blue : (boxMouse.containsMouse ? Theme.surfaceHi2 : "transparent")
+                        border.width: deco.modelData.checked ? 0 : 1.6
+                        border.color: boxMouse.containsMouse ? Theme.blue : Theme.textMuted
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Icon {
+                            anchors.centerIn: parent
+                            visible: deco.modelData.checked === true
+                            name: "check"
+                            size: 14
+                            strokeWidth: 2.6
+                            color: Theme.onAccent
+                        }
+                        MouseArea {
+                            id: boxMouse
+                            anchors.fill: parent
+                            anchors.margins: -3
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: ed.toggleCharAt(deco.modelData.boxPos)
+                        }
+                    }
+                    // bullet
+                    Rectangle {
+                        visible: deco.kind === "bullet" && !deco.lineActive
+                        x: deco.r.x + 4
+                        y: deco.r.y + deco.r.height / 2 - 3
+                        width: 6; height: 6; radius: 3
+                        color: Theme.blue
+                        opacity: 0.8
+                    }
+                    // quote bar
+                    Rectangle {
+                        visible: deco.kind === "quote" && !deco.lineActive
+                        x: deco.r.x + 2
+                        y: deco.r.y
+                        width: 3
+                        height: deco.r.height
+                        radius: 1.5
+                        color: Theme.purple
+                    }
+                    // horizontal rule
+                    Rectangle {
+                        visible: deco.kind === "hr" && !deco.lineActive
+                        x: 0
+                        y: deco.r.y + deco.r.height / 2
+                        width: area.width
+                        height: 1
+                        color: Theme.outline
+                    }
+                    // image
+                    Image {
+                        visible: deco.kind === "image" && !deco.lineActive
+                        x: deco.r.x
+                        y: deco.r.y + (deco.r.height - height) / 2
+                        width: deco.modelData.w || 0
+                        height: deco.modelData.h || 0
+                        source: deco.kind === "image" ? deco.modelData.src : ""
+                        asynchronous: true
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                    }
+                    // fold arrow in the left margin
+                    Item {
+                        visible: deco.kind === "heading"
+                        x: deco.r.x - 30
+                        y: deco.r.y + (deco.r.height - 24) / 2
+                        width: 24; height: 24
+                        opacity: deco.modelData.folded || foldMouse.containsMouse ? 1 : 0.45
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 12
+                            color: foldMouse.containsMouse ? Theme.surfaceHi2 : "transparent"
+                        }
+                        Icon {
+                            anchors.centerIn: parent
+                            name: "chevron"
+                            size: 16
+                            strokeWidth: 2.2
+                            rotation: deco.modelData.folded ? 0 : 90
+                            color: deco.modelData.folded ? Theme.blue : Theme.muted
+                            Behavior on rotation { NumberAnimation { duration: 160 } }
+                        }
+                        MouseArea {
+                            id: foldMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: ed.toggleFold(deco.modelData.key)
+                        }
+                    }
+                }
+            }
+
+            // live preview: a plain click on a rendered link follows it
+            TapHandler {
+                id: liveTap
+                enabled: ed.mode === "live"
+                acceptedModifiers: Qt.NoModifier
+                acceptedButtons: Qt.LeftButton
+                gesturePolicy: TapHandler.DragThreshold
+                onPressedChanged: {
+                    if (!pressed) return
+                    ed.pendingLink = ""
+                    const p = liveTap.point.position
+                    const pos = area.positionAt(p.x, p.y)
+                    const blk = hl.blockAt(pos)
+                    if (blk >= ed.activeFirst && blk <= ed.activeLast) return   // editing this line
+                    // embeds (images) aren't followed on a plain click: it just edits that line
+                    if (ed.decos.some(d => d.type === "image" && d.block === blk)) return
+                    let link = NoteStore.linkAt(area.text, pos)
+                    if (link === "") {
+                        const tag = NoteStore.tagAt(area.text, pos)
+                        if (tag !== "") link = "tag:" + tag
+                    }
+                    ed.pendingLink = link
+                }
+                onTapped: {
+                    if (ed.pendingLink !== "") {
+                        const l = ed.pendingLink
+                        ed.pendingLink = ""
+                        ed.linkActivated(l)
+                    }
+                }
             }
 
             onCursorRectangleChanged: if (activeFocus) flick.ensureVisible(cursorRectangle)
             onCursorPositionChanged: {
                 Qt.callLater(ed.updateAutocomplete)
                 ed.updateActiveHeading()
+                if (ed.mode === "live") {
+                    // moving into a folded section opens it
+                    const k = hl.foldHiding(cursorPosition)
+                    if (k !== "") ed.toggleFold(k)
+                    Qt.callLater(ed.updateActive)
+                }
             }
-            onActiveFocusChanged: if (!activeFocus) ed.acActive = false
+            onSelectionStartChanged: if (ed.mode === "live") Qt.callLater(ed.updateActive)
+            onSelectionEndChanged: if (ed.mode === "live") Qt.callLater(ed.updateActive)
+            onActiveFocusChanged: {
+                if (!activeFocus) ed.acActive = false
+                Qt.callLater(ed.updateActive)
+            }
 
             onTextChanged: {
                 if (ed.loading) return
@@ -552,7 +876,8 @@ Item {
                 outlineTimer.restart()
                 saveTimer.restart()
                 statsTimer.restart()
-                if (ed.mode !== "edit") previewTimer.restart()
+                if (ed.previewShown) previewTimer.restart()
+                if (ed.mode === "live") ed.refreshDecos()
             }
 
             // styled right-click menu (also suppresses newer Qt's default one)
@@ -572,6 +897,22 @@ Item {
                     }
                     editorMenu.link = link
                     editorMenu.popup()
+                }
+            }
+
+            // drop files (images etc.) to attach them
+            DropArea {
+                anchors.fill: parent
+                onEntered: (drag) => { drag.accepted = drag.hasUrls }
+                onDropped: (drop) => {
+                    if (!drop.hasUrls) return
+                    const t = NoteStore.importFiles(drop.urls, ed.path)
+                    if (t === "") return
+                    const pos = area.positionAt(drop.x, drop.y)
+                    area.insert(pos, t)
+                    area.cursorPosition = pos + t.length
+                    area.forceActiveFocus()
+                    drop.accept()
                 }
             }
 
@@ -693,6 +1034,7 @@ Item {
             }
 
             Keys.onPressed: (event) => {
+                if (ed.handleAppKey(event)) return
                 const ctrl = event.modifiers & Qt.ControlModifier
                 const shift = event.modifiers & Qt.ShiftModifier
                 if (ed.acActive) {
@@ -704,9 +1046,14 @@ Item {
                     }
                     if (event.key === Qt.Key_Escape) { ed.acActive = false; event.accepted = true; return }
                 }
+                // images / files on the clipboard become attachments
+                if ((ctrl && !shift && event.key === Qt.Key_V) || (shift && event.key === Qt.Key_Insert)) {
+                    if (ed.pasteSmart()) { event.accepted = true; return }
+                }
                 // auto-close wiki links: typing the second [ adds ]]
                 if (event.text === "[" && !ctrl && selectionStart === selectionEnd
-                        && text.charAt(cursorPosition - 1) === "[" && text.substr(cursorPosition, 2) !== "]]") {
+                        && text.charAt(cursorPosition - 1) === "[" && text.substr(cursorPosition, 2) !== "]]"
+                        && Prefs.autoPairLinks) {
                     const p = cursorPosition
                     insert(p, "[]]")
                     cursorPosition = p + 1
@@ -732,7 +1079,7 @@ Item {
     }
 
     Rectangle {
-        visible: ed.path !== "" && ed.mode === "split"
+        visible: ed.showNote && ed.mode === "split"
         x: flick.width
         width: 1
         anchors.top: flick.top
@@ -744,17 +1091,27 @@ Item {
 
     Preview {
         id: preview
-        visible: ed.path !== "" && ed.mode !== "edit"
+        visible: ed.showNote && ed.previewShown
         anchors.top: flick.top
         anchors.bottom: flick.bottom
         x: ed.mode === "split" ? flick.width + 1 : 0
         width: ed.mode === "split" ? ed.width - flick.width - 1 : ed.width
         maxTextWidth: ed.maxTextWidth
-        markdown: ed.mode === "edit" ? "" : ed.previewText
+        markdown: ed.previewShown ? ed.previewText : ""
         notePath: ed.path
         onLinkActivated: (link) => ed.linkActivated(link)
         onToggleTask: (ordinal) => ed.toggleTaskAt(ordinal)
-        onRendered: if (ed.mode === "read") ed.updateActiveHeading()
+        folded: ed.folded
+        keyHandler: (event) => ed.handleAppKey(event)
+        onToggleFold: (key) => ed.toggleFold(key)
+        onRendered: {
+            if (ed.pendingHeading >= 0) {
+                const i = ed.pendingHeading
+                ed.pendingHeading = -1
+                preview.scrollToHeading(i)
+            }
+            if (ed.mode === "read") ed.updateActiveHeading()
+        }
     }
 
     // split view: keep both panes at the same relative scroll position
@@ -797,7 +1154,7 @@ Item {
         MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
         MAction { text: qsTr("Cut"); iconName: "cut"; enabled: editorMenu.hasSel; onTriggered: area.cut() }
         MAction { text: qsTr("Copy"); iconName: "copy"; enabled: editorMenu.hasSel; onTriggered: area.copy() }
-        MAction { text: qsTr("Paste"); iconName: "paste"; enabled: area.canPaste; onTriggered: area.paste() }
+        MAction { text: qsTr("Paste"); iconName: "paste"; onTriggered: { if (!ed.pasteSmart()) area.paste() } }
         MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
         MAction { text: qsTr("Bold"); iconName: "bold"; onTriggered: area.wrapSelection("**") }
         MAction { text: qsTr("Italic"); iconName: "italic"; onTriggered: area.wrapSelection("*") }
@@ -955,7 +1312,7 @@ Item {
 
     // stats chip
     Rectangle {
-        visible: ed.path !== "" && ed.width > 520
+        visible: ed.showNote && ed.width > 520 && Prefs.showWordCount
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 14
@@ -975,11 +1332,24 @@ Item {
         }
     }
 
+    // ---------------------------------------------------------- graph tab
+    GraphView {
+        anchors.top: toolbar.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 6
+        visible: ed.graphActive
+        centerPath: ed.path
+        onOpenNote: (p, newTab) => ed.graphOpen(p, newTab)
+        onCreateNote: (name) => ed.graphCreate(name)
+    }
+
     // --------------------------------------------------------- empty state
     EmptyState {
         anchors.fill: parent
         anchors.topMargin: 60
-        visible: ed.path === ""
+        visible: ed.path === "" && !ed.graphActive
         hasNotes: NoteStore.noteCount > 0
         onNewNote: ed.requestNewNote()
     }

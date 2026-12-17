@@ -5,7 +5,8 @@ Row {
     id: root
     property string current: "edit"
     property var options: [
-        { key: "edit", icon: "pencil", tip: qsTr("Edit (Ctrl+E)") },
+        { key: "edit", icon: "code", tip: qsTr("Source mode") },
+        { key: "live", icon: "pencil", tip: qsTr("Live preview (Ctrl+E)") },
         { key: "split", icon: "split", tip: qsTr("Split (Ctrl+Shift+E)") },
         { key: "read", icon: "book", tip: qsTr("Read (Ctrl+E)") }
     ]
