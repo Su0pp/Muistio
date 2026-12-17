@@ -1,0 +1,13 @@
+singleton Theme 1.0 Theme.qml
+Icon 1.0 Icon.qml
+IconButton 1.0 IconButton.qml
+FilledButton 1.0 FilledButton.qml
+MMenu 1.0 MMenu.qml
+ThinScrollBar 1.0 ThinScrollBar.qml
+Tip 1.0 Tip.qml
+Sidebar 1.0 Sidebar.qml
+Editor 1.0 Editor.qml
+EmptyState 1.0 EmptyState.qml
+ConfirmDialog 1.0 ConfirmDialog.qml
+Snackbar 1.0 Snackbar.qml
+MAction 1.0 MAction.qml
