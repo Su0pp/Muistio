@@ -12,7 +12,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install dependencies
-        run: pacman -Syu --noconfirm --needed base-devel cmake qt6-base qt6-declarative git
+        run: pacman -Syu --noconfirm --needed base-devel cmake qt6-base qt6-declarative git hunspell libvoikko
 
       # v6.0.3+ handles SHA-256 repositories (64-character commit IDs); v4 can't fetch them
       - uses: actions/checkout@v6
@@ -39,7 +39,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake qt6-base-dev qt6-base-private-dev qt6-declarative-dev libgl-dev \
+          sudo apt-get install -y build-essential cmake libhunspell-dev libvoikko-dev qt6-base-dev qt6-base-private-dev qt6-declarative-dev libgl-dev \
             qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-shapes \
             qml6-module-qtquick-dialogs qml6-module-qtquick-templates qml6-module-qtquick-window \
             qml6-module-qtqml-workerscript \

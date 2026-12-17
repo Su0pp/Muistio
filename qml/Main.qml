@@ -505,6 +505,7 @@ ApplicationWindow {
             { title: qsTr("Search all notes"), icon: "search", shortcut: "Ctrl+Shift+F", run: () => { win.sidebarShown = true; sidebar.showFullSearch() } },
             { title: qsTr("Find in note"), icon: "search", shortcut: "Ctrl+F", available: () => editor.path !== "", run: () => editor.openFind() },
             { title: qsTr("Export as PDF or HTML"), icon: "export", shortcut: "Ctrl+Shift+S", available: () => editor.path !== "", run: () => win.showExport() },
+            { title: SpellChecker.enabled ? qsTr("Turn spell check off") : qsTr("Turn spell check on"), icon: "spell", available: () => SpellChecker.available, run: () => SpellChecker.enabled = !SpellChecker.enabled },
             { title: qsTr("Note history"), icon: "history", shortcut: "Ctrl+Shift+H", available: () => editor.path !== "", run: () => win.showHistory() },
             { title: qsTr("Move note to…"), icon: "folderMove", available: () => NoteStore.isInside(editor.path), run: () => movePicker.openFor(editor.path) },
             { title: qsTr("Replace in note"), icon: "replace", shortcut: "Ctrl+H", available: () => editor.path !== "" && editor.mode !== "read", run: () => editor.openFind(undefined, true) },

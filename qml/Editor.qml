@@ -114,6 +114,7 @@ Item {
 
     // live preview bookkeeping
     property var decos: []
+    property var spellMarks: []          // misspelled words: [{pos, length}]
     property int layoutRev: 0
     property int activeFirst: -1
     property int activeLast: -1
@@ -212,6 +213,7 @@ Item {
     }
     Timer { id: outlineTimer; interval: 300; onTriggered: { ed.updateOutline(); if (ed.mode === "live") hl.applyFolds() } }
     Timer { id: decoTimer; interval: 90; onTriggered: { ed.decos = ed.mode === "live" ? hl.decorations() : []; ed.bumpLayout() } }
+    Timer { id: spellTimer; interval: 60; onTriggered: { ed.spellMarks = hl.misspellings(); ed.bumpLayout() } }
     Connections {
         target: preview.flick
         function onContentYChanged() { if (ed.mode === "read") ed.updateActiveHeading() }
@@ -789,10 +791,48 @@ Item {
                 contentWidth: area.width
                 folded: ed.folded
                 onLayoutChanged: { ed.bumpLayout(); ed.refreshDecos() }
+                onSpellingChanged: spellTimer.restart()
             }
 
             onContentHeightChanged: ed.bumpLayout()
             onWidthChanged: ed.bumpLayout()
+
+            // ---- spelling: a red squiggle under each misspelled word
+            Repeater {
+                model: ed.showNote && ed.editing ? ed.spellMarks : []
+                delegate: Shape {
+                    id: squiggle
+                    required property var modelData
+                    readonly property rect a: (ed.layoutRev, modelData.pos + modelData.length <= area.length
+                                               ? area.positionToRectangle(modelData.pos) : Qt.rect(0, -1000, 0, 0))
+                    readonly property rect b: (ed.layoutRev, modelData.pos + modelData.length <= area.length
+                                               ? area.positionToRectangle(modelData.pos + modelData.length) : Qt.rect(0, -1000, 0, 0))
+                    // a word wrapped onto two lines: mark the first part
+                    readonly property real w: Math.abs(b.y - a.y) < 1 ? b.x - a.x : area.width - a.x
+                    visible: w > 2 && a.y > -1000
+                    x: a.x
+                    y: a.y + a.height - 3
+                    width: w
+                    height: 4
+                    z: 4
+                    ShapePath {
+                        strokeColor: Theme.red
+                        strokeWidth: 1.2
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        joinStyle: ShapePath.RoundJoin
+                        PathSvg {
+                            path: {
+                                // zigzag with a 4 px period
+                                let d = "M 0 2.5"
+                                for (let x = 2; x <= squiggle.w; x += 2)
+                                    d += " L " + x + " " + ((x / 2) % 2 === 1 ? 0.8 : 2.8)
+                                return d
+                            }
+                        }
+                    }
+                }
+            }
 
             // ---- live preview overlays: checkboxes, bullets, quote bars, rules, images, fold arrows
             Repeater {
@@ -960,6 +1000,7 @@ Item {
 
             onCursorRectangleChanged: if (activeFocus) flick.ensureVisible(cursorRectangle)
             onCursorPositionChanged: {
+                hl.setCaret(cursorPosition)
                 Qt.callLater(ed.updateAutocomplete)
                 ed.updateActiveHeading()
                 if (ed.mode === "live") {
@@ -1000,6 +1041,8 @@ Item {
                 onPressed: (mouse) => {
                     area.forceActiveFocus()
                     const pos = area.positionAt(mouse.x, mouse.y)
+                    editorMenu.spell = hl.misspelledAt(pos)
+                    editorMenu.suggestions = editorMenu.spell.word ? SpellChecker.suggestions(editorMenu.spell.word, 5) : []
                     const inSel = area.selectionStart !== area.selectionEnd
                                   && pos >= area.selectionStart && pos <= area.selectionEnd
                     if (!inSel) area.cursorPosition = pos
@@ -1248,7 +1291,24 @@ Item {
     MMenu {
         id: editorMenu
         property string link: ""
+        property var spell: ({})          // misspelled word under the click: {start, length, word}
+        property var suggestions: []
         readonly property bool hasSel: area.selectedText.length > 0
+        readonly property bool onMisspelling: spell.word !== undefined
+        // spelling suggestions first
+        MAction { text: editorMenu.suggestions[0] || ""; iconName: "spell"; hidden: !editorMenu.onMisspelling || editorMenu.suggestions.length < 1; onTriggered: hl.replaceWord(editorMenu.spell.start, editorMenu.spell.length, text) }
+        MAction { text: editorMenu.suggestions[1] || ""; iconName: "blank"; hidden: !editorMenu.onMisspelling || editorMenu.suggestions.length < 2; onTriggered: hl.replaceWord(editorMenu.spell.start, editorMenu.spell.length, text) }
+        MAction { text: editorMenu.suggestions[2] || ""; iconName: "blank"; hidden: !editorMenu.onMisspelling || editorMenu.suggestions.length < 3; onTriggered: hl.replaceWord(editorMenu.spell.start, editorMenu.spell.length, text) }
+        MAction { text: editorMenu.suggestions[3] || ""; iconName: "blank"; hidden: !editorMenu.onMisspelling || editorMenu.suggestions.length < 4; onTriggered: hl.replaceWord(editorMenu.spell.start, editorMenu.spell.length, text) }
+        MAction { text: editorMenu.suggestions[4] || ""; iconName: "blank"; hidden: !editorMenu.onMisspelling || editorMenu.suggestions.length < 5; onTriggered: hl.replaceWord(editorMenu.spell.start, editorMenu.spell.length, text) }
+        MAction { text: qsTr("No suggestions"); iconName: "spell"; enabled: false; hidden: !editorMenu.onMisspelling || editorMenu.suggestions.length > 0 }
+        MAction { text: qsTr("Add to dictionary"); iconName: "plus"; hidden: !editorMenu.onMisspelling; onTriggered: SpellChecker.addToDictionary(editorMenu.spell.word) }
+        MAction { text: qsTr("Ignore for now"); iconName: "close"; hidden: !editorMenu.onMisspelling; onTriggered: SpellChecker.ignore(editorMenu.spell.word) }
+        MenuSeparator {
+            visible: editorMenu.onMisspelling
+            height: visible ? implicitHeight : 0
+            contentItem: Rectangle { implicitHeight: 1; color: Theme.outline }
+        }
         MAction {
             text: editorMenu.link.startsWith("wiki:") ? qsTr("Open “%1”").arg(decodeURIComponent(editorMenu.link.substring(5)).split("#")[0] || qsTr("heading"))
                 : editorMenu.link.startsWith("tag:") ? qsTr("Show notes tagged #%1").arg(editorMenu.link.substring(4))

@@ -29,6 +29,10 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   attachments folder and embedded.
 - Autosave, and reloading when a note changes on disk.
 - Open any Markdown file from your file manager or the command line, even outside the notes folder.
+- **Spell checking** in English, Finnish and any other language you have a Hunspell dictionary
+  for, several at once. Misspelled words get a red squiggle once you've finished typing them;
+  right-click for suggestions, *Add to dictionary* or *Ignore*. Code, links, URLs and tags are
+  skipped.
 - **Word count, reading time and word goals**: the chip in the corner shows words and reading time
   (the selection's words while you select). Click it for characters and to set a word goal for the
   note, shown as a progress ring that turns green when you get there.
@@ -117,6 +121,21 @@ sudo apt install build-essential cmake qt6-base-dev qt6-base-private-dev qt6-dec
 sudo dnf install cmake gcc-c++ qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel
 ```
 
+**Spell checking (optional)**: Hunspell for English and most other languages, Voikko for Finnish.
+Either or both; without them Muistio builds without spell checking. Install the libraries before
+building, and the dictionaries for the languages you write in.
+```sh
+# Arch: the Finnish dictionary, voikko-fi, is in the AUR (paru or yay)
+sudo pacman -S hunspell hunspell-en_us libvoikko
+paru -S voikko-fi
+
+sudo apt install libhunspell-dev hunspell-en-us libvoikko-dev voikko-fi            # Debian / Ubuntu
+sudo dnf install hunspell-devel hunspell-en-US libvoikko-devel malaga-suomi-voikko # Fedora
+```
+To build without it even when the libraries are installed, add `-DMUISTIO_SPELLCHECK=OFF` when
+configuring. Muistio finds Hunspell dictionaries in `/usr/share/hunspell`, `/usr/share/myspell` and
+`~/.local/share/hunspell`.
+
 **Optional**
 - A monospace font such as JetBrains Mono or Fira Code, used for code if installed.
 - For wallpaper colours: [hyprpaper](https://github.com/hyprwm/hyprpaper) (through `hyprctl`), or a
@@ -156,6 +175,7 @@ picks up the changes.
 | `~/Notes/Daily` | Daily notes, named `YYYY-MM-DD.md` (changeable) |
 | `~/Notes/Attachments` | Pasted and dropped files (changeable) |
 | `~/.config/Muistio/Muistio.conf` | Settings, open tabs, pins, folds |
+| `~/.config/Muistio/dictionary.txt` | Words you've added to the dictionary, one per line |
 | `~/.local/share/Muistio/history` | Note history (plain `.md` copies, one folder per note) |
 
 ### Opening files
@@ -206,6 +226,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
   strict line breaks.
 - **Files:** notes folder, daily notes and attachments folders, where new notes go, updating links when
   renaming or moving, asking before moving to the trash.
+- **Spelling:** on or off, which languages to check, and your personal word list.
 - **History:** on or off, how often to keep a version (2 minutes to an hour), how long to keep them
   (a week to forever; the newest 5 of each note are always kept).
 

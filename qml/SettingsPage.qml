@@ -293,6 +293,79 @@ Popup {
                     }
                 }
 
+                // ---------------- spelling
+                Group {
+                    title: qsTr("Spelling")
+                    SettingRow {
+                        divider: false
+                        title: qsTr("Check spelling")
+                        subtitle: SpellChecker.available ? qsTr("Underlines misspelled words while you write; right-click one for suggestions")
+                                                         : qsTr("Not available: Muistio was built without Hunspell or Voikko")
+                        MSwitch {
+                            enabled: SpellChecker.available
+                            opacity: enabled ? 1 : 0.5
+                            checked: SpellChecker.available && SpellChecker.enabled
+                            onToggled: SpellChecker.enabled = !SpellChecker.enabled
+                        }
+                    }
+                    SettingRow {
+                        id: langRow
+                        visible: SpellChecker.available
+                        enabled: SpellChecker.enabled
+                        opacity: enabled ? 1 : 0.5
+                        title: qsTr("Languages")
+                        subtitle: langs.length === 0 ? qsTr("No dictionaries found. Install one, e.g. hunspell-en_us (or voikko-fi from the AUR for Finnish).")
+                                                     : qsTr("A word is right if any chosen language knows it")
+                        property var langs: SpellChecker.available ? SpellChecker.availableLanguages() : []
+                        Flow {
+                            width: Math.min(330, langRow.width * 0.55)
+                            spacing: 4
+                            layoutDirection: Qt.RightToLeft
+                            Repeater {
+                                model: langRow.langs
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    readonly property bool on: SpellChecker.languages.indexOf(modelData.code) >= 0
+                                    height: 34
+                                    width: langLabel.implicitWidth + 26
+                                    radius: on ? 17 : (langMouse.pressed ? 6 : 10)
+                                    color: on ? Theme.blue : langMouse.containsMouse ? Theme.surfaceHi2 : Theme.surface
+                                    Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+                                    Text { id: langLabel; anchors.centerIn: parent; text: modelData.name; color: parent.on ? Theme.onAccent : Theme.fgDim; font.pixelSize: 13; font.weight: parent.on ? Font.DemiBold : Font.Normal }
+                                    MouseArea {
+                                        id: langMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            const l = SpellChecker.languages.slice()
+                                            const i = l.indexOf(modelData.code)
+                                            if (i >= 0) l.splice(i, 1); else l.push(modelData.code)
+                                            SpellChecker.languages = l
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    SettingRow {
+                        visible: SpellChecker.available
+                        title: qsTr("Personal dictionary")
+                        subtitle: SpellChecker.personalCount === 1 ? qsTr("1 word you've added") : qsTr("%1 words you've added").arg(SpellChecker.personalCount)
+                        FilledButton {
+                            text: qsTr("Edit")
+                            icon: "pencil"
+                            tonal: true
+                            tooltip: qsTr("Opens the word list, one word per line")
+                            onClicked: {
+                                const f = SpellChecker.dictionaryFile()
+                                if (!NoteStore.exists(f)) SpellChecker.addToDictionary("Muistio")
+                                Qt.openUrlExternally("file://" + f)
+                            }
+                        }
+                    }
+                }
+
                 // ---------------- files
                 Group {
                     title: qsTr("Files")

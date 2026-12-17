@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.11.0 LANGUAGES CXX)
+project(muistio VERSION 0.12.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ qt_add_executable(muistio
     src/search.h src/search.cpp
     src/notehistory.h src/notehistory.cpp
     src/exporter.h src/exporter.cpp
+    src/spellchecker.h src/spellchecker.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp
     src/colorscheme.h src/colorscheme.cpp
@@ -72,6 +73,29 @@ target_compile_definitions(muistio PRIVATE PROJECT_VERSION_STR="${PROJECT_VERSIO
 
 target_link_libraries(muistio PRIVATE
     Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2)
+
+# Spell checking (optional): Hunspell for English and most languages, Voikko for Finnish
+option(MUISTIO_SPELLCHECK "Spell checking with Hunspell and/or Voikko, when found" ON)
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND AND MUISTIO_SPELLCHECK)
+    pkg_check_modules(HUNSPELL QUIET IMPORTED_TARGET hunspell)
+    pkg_check_modules(VOIKKO QUIET IMPORTED_TARGET libvoikko)
+endif()
+if(HUNSPELL_FOUND)
+    target_link_libraries(muistio PRIVATE PkgConfig::HUNSPELL)
+    target_compile_definitions(muistio PRIVATE MUISTIO_HAVE_HUNSPELL)
+    message(STATUS "Spell checking: Hunspell ${HUNSPELL_VERSION}")
+endif()
+if(VOIKKO_FOUND)
+    target_link_libraries(muistio PRIVATE PkgConfig::VOIKKO)
+    target_compile_definitions(muistio PRIVATE MUISTIO_HAVE_VOIKKO)
+    message(STATUS "Spell checking: Voikko ${VOIKKO_VERSION}")
+endif()
+if(NOT MUISTIO_SPELLCHECK)
+    message(STATUS "Spell checking: off (MUISTIO_SPELLCHECK=OFF)")
+elseif(NOT HUNSPELL_FOUND AND NOT VOIKKO_FOUND)
+    message(STATUS "Spell checking: off (install Hunspell and/or Voikko to enable it)")
+endif()
 
 if(TARGET Qt6::GuiPrivate)
     target_link_libraries(muistio PRIVATE Qt6::GuiPrivate)

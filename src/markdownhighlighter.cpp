@@ -2,6 +2,7 @@
 
 #include "notestore.h"
 #include "colorscheme.h"
+#include "spellchecker.h"
 
 #include <QColor>
 #include <QFileInfo>
@@ -78,6 +79,12 @@ MarkdownHighlighter::MarkdownHighlighter(QObject *parent)
     });
     if (ColorScheme *cs = ColorScheme::instance())
         connect(cs, &ColorScheme::colorsChanged, &m_colorTimer, qOverload<>(&QTimer::start));
+    m_spellSignal.setSingleShot(true);
+    m_spellSignal.setInterval(0);
+    connect(&m_spellSignal, &QTimer::timeout, this, &MarkdownHighlighter::spellingChanged);
+    // spell check switched, languages changed, a word added: mark again
+    if (SpellChecker *sc = SpellChecker::instance())
+        connect(sc, &SpellChecker::changed, &m_colorTimer, qOverload<>(&QTimer::start));
 }
 
 
@@ -294,6 +301,14 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
     m_embedTarget.clear();
     highlightImpl(text);
     const int n = currentBlock().blockNumber();
+    // prose only: not in code blocks or front matter
+    if (currentBlockState() == Normal && previousBlockState() != InFence && previousBlockState() != InFrontMatter
+        && !(m_live && m_hiddenBlocks.contains(n)))
+        markMisspelled(text);
+    else if (currentBlockUserData()) {
+        setCurrentBlockUserData(nullptr);
+        m_spellSignal.start();
+    }
     if (m_live && m_hiddenBlocks.contains(n)) {
         // folded away: shrink the whole line to (almost) nothing
         m_hides.clear();
@@ -792,6 +807,163 @@ int MarkdownHighlighter::replaceRanges(const QVariantList &ranges)
     const QVariantMap last = rs.first(); // highest start
     return last.value("start").toInt() + last.value("replacement").toString().size()
            + (shift - (last.value("replacement").toString().size() - last.value("length").toInt()));
+}
+
+namespace {
+// a line's misspelled words, kept with the line
+struct SpellData : QTextBlockUserData {
+    QVector<QPair<int, int>> words; // start in block, length
+};
+} // namespace
+
+// Words to check in a line of Markdown, minus everything that isn't prose
+QVector<MarkdownHighlighter::Word> MarkdownHighlighter::misspelled(const QString &text, int caretInBlock,
+                                                                bool *skippedAtCaret) const
+{
+    QVector<Word> out;
+    SpellChecker *sc = SpellChecker::instance();
+    if (!sc || !sc->active() || text.isEmpty())
+        return out;
+    static const QRegularExpression skipRe(QStringLiteral(
+        "(`+)[^`]*?\\1"                                   // inline code
+        "|\\b(?:https?|ftp|file)://\\S+|\\bwww\\.\\S+"       // URLs
+        "|[\\w.+-]+@[\\w-]+\\.[\\w.-]+"                   // e-mail addresses
+        "|\\]\\([^)\\n]*\\)"                              // link destinations
+        "|\\[\\[[^\\]\\n]*\\]\\]"                           // [[wiki links]]
+        "|(?<![\\w#&])#[\\p{L}\\p{N}_/-]+"                 // #tags
+        "|<[^>\\n]+>"                                     // HTML tags
+        "|\\[\\^[^\\]]*\\]"                                // footnote references
+        "|^\\s*(?:[-*+]|\\d+[.)])\\s+\\[[ xX]\\]"           // task boxes
+    ));
+    static const QRegularExpression wordRe(QStringLiteral("[\\p{L}][\\p{L}\\p{M}'\\x{2019}]*(?:-[\\p{L}\\p{M}]+)*"));
+    QVector<bool> skip(text.size(), false);
+    for (auto it = skipRe.globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        for (int i = int(m.capturedStart()); i < m.capturedEnd(); ++i)
+            skip[i] = true;
+    }
+    for (auto it = wordRe.globalMatch(text); it.hasNext();) {
+        const auto m = it.next();
+        int start = int(m.capturedStart());
+        QString word = m.captured();
+        // apostrophes around a word are quotes, not part of it
+        while (word.endsWith(QLatin1Char('\'')) || word.endsWith(QChar(0x2019)))
+            word.chop(1);
+        const int end = start + int(word.size());
+        if (word.size() < 2 || skip[start])
+            continue;
+        // glued to digits or underscores: an identifier, not a word
+        if ((start > 0 && (text.at(start - 1).isDigit() || text.at(start - 1) == QLatin1Char('_')))
+            || (end < text.size() && (text.at(end).isDigit() || text.at(end) == QLatin1Char('_'))))
+            continue;
+        // short all-caps words are acronyms (USB, HTML)
+        if (word.size() <= 6 && word.toUpper() == word)
+            continue;
+        if (sc->isCorrect(word))
+            continue;
+        // the word being typed: marked once you move on
+        if (m_typing && caretInBlock >= start && caretInBlock <= end) {
+            if (skippedAtCaret)
+                *skippedAtCaret = true;
+            continue;
+        }
+        out.append({start, int(word.size())});
+    }
+    return out;
+}
+
+void MarkdownHighlighter::markMisspelled(const QString &text)
+{
+    const QTextBlock b = currentBlock();
+    int caretInBlock = -1;
+    if (m_caret >= b.position() && m_caret <= b.position() + text.size())
+        caretInBlock = m_caret - b.position();
+    bool skipped = false;
+    const QVector<Word> words = misspelled(text, caretInBlock, &skipped);
+    if (skipped)
+        m_skippedBlock = b.blockNumber();
+    else if (m_skippedBlock == b.blockNumber())
+        m_skippedBlock = -1;
+    // remembered with the line, for the view to draw
+    QVector<QPair<int, int>> list;
+    for (const Word &w : words)
+        list.append({w.start, w.length});
+    auto *old = static_cast<SpellData *>(currentBlockUserData());
+    if (!old ? !list.isEmpty() : old->words != list) {
+        if (list.isEmpty()) {
+            setCurrentBlockUserData(nullptr);
+        } else {
+            auto *d = new SpellData;
+            d->words = list;
+            setCurrentBlockUserData(d);
+        }
+        m_spellSignal.start();
+    }
+}
+
+QVariantList MarkdownHighlighter::misspellings() const
+{
+    QVariantList out;
+    QTextDocument *doc = document();
+    if (!doc)
+        return out;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
+        if (auto *d = static_cast<SpellData *>(b.userData()))
+            for (const auto &w : d->words)
+                out << QVariantMap{{"pos", b.position() + w.first}, {"length", w.second}};
+    return out;
+}
+
+void MarkdownHighlighter::setCaret(int pos)
+{
+    QTextDocument *doc = document();
+    if (!doc)
+        return;
+    // typing = the text changed since the caret last moved
+    const bool typing = doc->revision() != m_caretRevision;
+    m_caretRevision = doc->revision();
+    if (pos == m_caret && typing == m_typing)
+        return;
+    m_caret = pos;
+    m_typing = typing;
+    // a word left unmarked while it was typed: mark it now the caret moved on
+    if (m_skippedBlock >= 0) {
+        const QTextBlock b = doc->findBlockByNumber(m_skippedBlock);
+        m_skippedBlock = -1;
+        if (b.isValid())
+            rehighlightBlock(b);
+    }
+    // started typing in a marked word: unmark it until it's done
+    if (typing) {
+        const QTextBlock b = doc->findBlock(pos);
+        if (auto *d = static_cast<SpellData *>(b.userData()))
+            for (const auto &w : d->words)
+                if (pos - b.position() >= w.first && pos - b.position() <= w.first + w.second) {
+                    rehighlightBlock(b);
+                    break;
+                }
+    }
+}
+
+QVariantMap MarkdownHighlighter::misspelledAt(int pos) const
+{
+    QTextDocument *doc = document();
+    if (!doc)
+        return {};
+    const QTextBlock b = doc->findBlock(pos);
+    if (!b.isValid() || b.userState() != Normal)
+        return {};
+    for (const Word &w : misspelled(b.text(), -1)) {
+        const int start = b.position() + w.start;
+        if (pos >= start && pos <= start + w.length)
+            return {{"start", start}, {"length", w.length}, {"word", b.text().mid(w.start, w.length)}};
+    }
+    return {};
+}
+
+void MarkdownHighlighter::replaceWord(int start, int length, const QString &with)
+{
+    replaceRanges({QVariantMap{{"start", start}, {"length", length}, {"replacement", with}}});
 }
 
 bool MarkdownHighlighter::isNoteEmbed(const QString &wiki) const

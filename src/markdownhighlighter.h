@@ -52,8 +52,18 @@ public:
     // returns the position just after the last replacement
     Q_INVOKABLE int replaceRanges(const QVariantList &ranges);
     Q_INVOKABLE QString foldHiding(int pos) const;
+    // spell checking: the caret's position (the word being typed isn't marked
+    // until you finish it), and the misspelled word at a position
+    // ({start, length, word}, or empty)
+    Q_INVOKABLE void setCaret(int pos);
+    Q_INVOKABLE QVariantMap misspelledAt(int pos) const;
+    Q_INVOKABLE void replaceWord(int start, int length, const QString &with);
+    // every misspelled word: [{pos, length}] (the view draws the squiggles;
+    // Qt Quick can't draw coloured wavy underlines itself)
+    Q_INVOKABLE QVariantList misspellings() const;
 
 signals:
+    void spellingChanged();
     void textDocumentChanged();
     void baseFontSizeChanged();
     void livePreviewChanged();
@@ -94,7 +104,15 @@ private:
     QVector<Hide> m_hides;
     bool m_hrLine = false;
     QString m_imageSpec;
-    QString m_embedTarget;              // ![[Note]] line in the block being highlighted
+    QString m_embedTarget;
+    int m_caret = -1;
+    int m_skippedBlock = -1; // block whose word at the caret went unmarked
+    QTimer m_spellSignal;
+    bool m_typing = false;      // the text changed since the caret last moved
+    int m_caretRevision = -1;
+    struct Word { int start; int length; };
+    QVector<Word> misspelled(const QString &text, int caretInBlock, bool *skippedAtCaret = nullptr) const;
+    void markMisspelled(const QString &text);              // ![[Note]] line in the block being highlighted
     QHash<QString, int> m_embedHeights;
     bool isNoteEmbed(const QString &wiki) const;
     mutable QHash<QString, QSize> m_imageSizes;

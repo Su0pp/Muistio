@@ -13,6 +13,7 @@
 #include "markdownrenderer.h"
 #include "colorscheme.h"
 #include "exporter.h"
+#include "spellchecker.h"
 #include "notestore.h"
 
 #include <cstdio>
@@ -105,6 +106,8 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteStore", &store);
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteHistory", store.history());
     Exporter exporter(&store);
+    SpellChecker spell; // before any highlighter, which connects to it
+    qmlRegisterSingletonInstance("Muistio", 1, 0, "SpellChecker", &spell);
     qmlRegisterSingletonInstance("Muistio", 1, 0, "Exporter", &exporter);
     qmlRegisterType<MarkdownHighlighter>("Muistio", 1, 0, "MarkdownHighlighter");
     MarkdownRenderer::setStore(&store);
