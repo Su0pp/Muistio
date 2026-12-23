@@ -50,7 +50,7 @@ public:
     Q_INVOKABLE void setEmbedHeight(const QString &target, int height);
     // replaces [{start, length, replacement}] in the editor's text as one undo step;
     // returns the position just after the last replacement
-    Q_INVOKABLE int replaceRanges(const QVariantList &ranges);
+    Q_INVOKABLE int replaceRanges(const QVariantList &ranges, int caret = -1);
     Q_INVOKABLE QString foldHiding(int pos) const;
     // spell checking: the caret's position (the word being typed isn't marked
     // until you finish it), and the misspelled word at a position

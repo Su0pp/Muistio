@@ -452,6 +452,22 @@ void MarkdownHighlighter::highlightImpl(const QString &text)
             m_embedTarget = wiki;
     }
 
+    // Table rows: monospace and with nothing hidden, so the columns line up
+    static const QRegularExpression tableRe(QStringLiteral("^\\s*(?:>\\s?)*\\|.*\\|\\s*$"));
+    if (tableRe.match(text).hasMatch()) {
+        setFormat(0, len, mono(fg));
+        highlightInline(text, 0);
+        m_hides.clear();
+        static const QRegularExpression borderRe(
+            QStringLiteral("^\\s*(?:>\\s?)+|^[\\s>|:-]+$|\\[\\[[^\\]\\n]*\\]\\]|\\\\.|\\|"));
+        for (auto it = borderRe.globalMatch(text); it.hasNext();) {
+            const auto m = it.next();
+            if (!m.captured().startsWith(QLatin1Char('[')) && !m.captured().startsWith(QLatin1Char('\\')))
+                setFormat(int(m.capturedStart()), int(m.capturedLength()), mono(muted));
+        }
+        return;
+    }
+
     int from = 0;
 
     // Block quotes
@@ -777,7 +793,7 @@ void MarkdownHighlighter::collapseEmptyHidden()
 #endif
 }
 
-int MarkdownHighlighter::replaceRanges(const QVariantList &ranges)
+int MarkdownHighlighter::replaceRanges(const QVariantList &ranges, int caret)
 {
     QTextDocument *doc = document();
     if (!doc || ranges.isEmpty())
@@ -790,6 +806,8 @@ int MarkdownHighlighter::replaceRanges(const QVariantList &ranges)
         return a.value("start").toInt() > b.value("start").toInt();
     });
     QTextCursor c(doc);
+    // undo puts the caret back to where the cursor was when the block began
+    c.setPosition(qBound(0, caret >= 0 ? caret : rs.last().value("start").toInt(), doc->characterCount() - 1));
     c.beginEditBlock();
     int shift = 0;
     for (const QVariantMap &r : std::as_const(rs)) {

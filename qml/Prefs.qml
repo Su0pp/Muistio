@@ -13,6 +13,7 @@ QtObject {
     property bool showProgress: NoteStore.setting("showProgress", true)      // checklist counts
     property bool strictLineBreaks: NoteStore.setting("strictLineBreaks", false)
     property bool autoPairLinks: NoteStore.setting("autoPairLinks", true)
+    property bool smartPaste: NoteStore.setting("smartPaste", true)
     property bool updateLinks: NoteStore.setting("updateLinks", true)
     property bool newNoteInRoot: NoteStore.setting("newNoteInRoot", false)
     property bool confirmTrash: NoteStore.setting("confirmTrash", true)
@@ -42,6 +43,7 @@ QtObject {
     onShowProgressChanged: NoteStore.setSetting("showProgress", showProgress)
     onStrictLineBreaksChanged: NoteStore.setSetting("strictLineBreaks", strictLineBreaks)
     onAutoPairLinksChanged: NoteStore.setSetting("autoPairLinks", autoPairLinks)
+    onSmartPasteChanged: NoteStore.setSetting("smartPaste", smartPaste)
     onUpdateLinksChanged: NoteStore.setSetting("updateLinks", updateLinks)
     onNewNoteInRootChanged: NoteStore.setSetting("newNoteInRoot", newNoteInRoot)
     onConfirmTrashChanged: NoteStore.setSetting("confirmTrash", confirmTrash)

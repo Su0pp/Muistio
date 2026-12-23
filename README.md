@@ -35,6 +35,15 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   attachments folder and embedded.
 - Autosave, and reloading when a note changes on disk.
 - Open any Markdown file from your file manager or the command line, even outside the notes folder.
+- **List editing**: Tab and Shift+Tab move an item a level together with the items under it, Alt+↑ and
+  Alt+↓ move it past its neighbours, and numbered lists renumber themselves. With several lines
+  selected, Ctrl+Enter adds, ticks or unticks all their checkboxes.
+- **Table editing**: Tab goes to the next cell and Enter to the next row, adding a row at the end and
+  lining up the columns. Right-click for adding, deleting and aligning rows and columns, or use
+  *Insert table* to start one.
+- **Smart paste**: text copied from a web page or document keeps its headings, lists, links, tables
+  and code as Markdown, and pasting a URL over selected words turns them into a link. Ctrl+Shift+V
+  pastes plain text.
 - **Spell checking** in English, Finnish and any other language you have a Hunspell dictionary
   for, several at once. Misspelled words get a red squiggle once you've finished typing them;
   right-click for suggestions, *Add to dictionary* or *Ignore*. Code, links, URLs and tags are
@@ -213,6 +222,8 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 | Ctrl+F / Ctrl+H | Find / replace in note |
 | Ctrl+Shift+F | Search all notes |
 | Ctrl+Shift+T | All tasks |
+| Alt+↑ / Alt+↓ | Move an item, line or table row |
+| Ctrl+Shift+V | Paste as plain text |
 | Ctrl+Shift+H | Note history |
 | Ctrl+Shift+S | Export as PDF or HTML |
 | Ctrl+E | Switch between editing and the reading view |

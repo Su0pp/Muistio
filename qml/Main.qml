@@ -541,6 +541,12 @@ ApplicationWindow {
             { title: qsTr("New tab"), icon: "plus", shortcut: "Ctrl+T", run: () => win.newTab() },
             { title: qsTr("Next tab"), icon: "chevron", shortcut: "Ctrl+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(1) },
             { title: qsTr("Previous tab"), icon: "chevronLeft", shortcut: "Ctrl+Shift+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(-1) },
+            { title: qsTr("Insert table"), icon: "table", available: () => editor.showNote, run: () => editor.insertTable() },
+            { title: qsTr("Table: add row below"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("rowBelow") },
+            { title: qsTr("Table: add column to the right"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("colRight") },
+            { title: qsTr("Table: delete row"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("deleteRow") },
+            { title: qsTr("Table: delete column"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("deleteCol") },
+            { title: qsTr("Paste as plain text"), icon: "paste", shortcut: "Ctrl+Shift+V", available: () => editor.canEdit, run: () => editor.pastePlain() },
             { title: qsTr("Show all tasks"), icon: "task", shortcut: "Ctrl+Shift+T", run: () => win.openTasks() },
             { title: qsTr("Open graph view"), icon: "graph", shortcut: "Ctrl+G", run: () => win.openGraph() },
             { title: qsTr("Show local graph"), icon: "graph", shortcut: "", run: () => win.showPanel("graph") },
@@ -551,7 +557,7 @@ ApplicationWindow {
             { title: qsTr("Use wallpaper colours"), icon: "gear", shortcut: "", available: () => Prefs.colors !== "wallpaper", run: () => Prefs.colors = "wallpaper" },
             { title: qsTr("Use Tokyo Night colours"), icon: "gear", shortcut: "", available: () => Prefs.colors === "wallpaper", run: () => Prefs.colors = "tokyonight" },
             { title: qsTr("Change notes folder…"), icon: "folder", shortcut: "", run: () => settings.open() },
-            { title: qsTr("Paste image or file as attachment"), icon: "paste", shortcut: "Ctrl+V", available: () => editor.showNote, run: () => { if (editor.mode === "read") editor.setMode(editor.lastEditMode); Qt.callLater(() => { if (!editor.pasteSmart()) snack.show(qsTr("No image or file on the clipboard")) }) } }
+            { title: qsTr("Paste image or file as attachment"), icon: "paste", shortcut: "Ctrl+V", available: () => editor.showNote, run: () => { if (editor.mode === "read") editor.setMode(editor.lastEditMode); Qt.callLater(() => { if (!editor.pasteAttachment()) snack.show(qsTr("No image or file on the clipboard")) }) } }
         ]
     }
 

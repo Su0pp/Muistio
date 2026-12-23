@@ -292,6 +292,11 @@ Popup {
                         MSwitch { checked: Prefs.autoPairLinks; onToggled: Prefs.autoPairLinks = !Prefs.autoPairLinks }
                     }
                     SettingRow {
+                        title: qsTr("Smart paste")
+                        subtitle: qsTr("Keeps formatting copied from web pages, and turns selected words into a link when you paste a URL. Ctrl+Shift+V always pastes plain text")
+                        MSwitch { checked: Prefs.smartPaste; onToggled: Prefs.smartPaste = !Prefs.smartPaste }
+                    }
+                    SettingRow {
                         title: qsTr("Strict line breaks")
                         subtitle: qsTr("Like standard Markdown: a single newline doesn't start a new line in the reading view")
                         MSwitch { checked: Prefs.strictLineBreaks; onToggled: Prefs.strictLineBreaks = !Prefs.strictLineBreaks }

@@ -53,12 +53,14 @@ Popup {
         { code: "- [ ] task", html: "☐ task" },
         { code: "- [x] done", html: "☑ <s style='color:" + Theme.muted + "'>done</s>" },
         { code: qsTr("Tab / Shift+Tab"), html: qsTr("indent / outdent a list item") },
+        { code: qsTr("Alt+Up / Alt+Down"), html: qsTr("move an item, line or table row") },
         { group: qsTr("Blocks") },
         { code: "> quote", html: "<i style='color:" + Theme.fgDim + "'>quote</i>" },
         { code: "> a quote with *style*", html: qsTr("styles combine: an italic word inside a quote") },
         { code: "***bold italic***", html: "<b><i>bold italic</i></b>" },
         { code: "```lang\ncode\n```", html: "<span style='color:" + Theme.green + ";font-family:monospace'>code block</span>" },
         { code: "| a | b |\n|---|---|\n| 1 | 2 |", html: qsTr("table") },
+        { code: qsTr("Tab / Enter in a table"), html: qsTr("next cell / next row, adding rows at the end") },
         { code: "---", html: qsTr("horizontal line") },
         { code: "---\ntags: [a, b]\n---", html: qsTr("front matter (at the very top)") }
     ]

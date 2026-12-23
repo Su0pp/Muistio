@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.13.0 LANGUAGES CXX)
+project(muistio VERSION 0.14.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -18,6 +18,7 @@ qt_add_executable(muistio
     src/search.h src/search.cpp
     src/notehistory.h src/notehistory.cpp
     src/exporter.h src/exporter.cpp
+    src/texttools.h src/texttools.cpp
     src/spellchecker.h src/spellchecker.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp

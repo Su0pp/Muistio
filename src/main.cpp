@@ -14,6 +14,7 @@
 #include "colorscheme.h"
 #include "exporter.h"
 #include "spellchecker.h"
+#include "texttools.h"
 #include "notestore.h"
 
 #include <cstdio>
@@ -105,6 +106,8 @@ int main(int argc, char *argv[])
     NoteStore store;
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteStore", &store);
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteHistory", store.history());
+    TextTools textTools;
+    qmlRegisterSingletonInstance("Muistio", 1, 0, "TextTools", &textTools);
     Exporter exporter(&store);
     SpellChecker spell; // before any highlighter, which connects to it
     qmlRegisterSingletonInstance("Muistio", 1, 0, "SpellChecker", &spell);

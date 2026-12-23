@@ -106,10 +106,39 @@ Item {
     function unfoldAll() { folded = []; saveFolds() }
 
     // ------------------------------------------------------ attachments
-    function pasteSmart() {
+    function pasteAttachment() {
         const t = NoteStore.pasteClipboardAttachment(path)
         if (t !== "") { insertAtCursor(t); return true }
         return false
+    }
+    // files and images become attachments; links and formatted text become Markdown
+    function pasteSmart() {
+        if (pasteAttachment()) return true
+        return Prefs.smartPaste && applyEdit(TextTools.smartPaste(area.text, area.selectionStart, area.selectionEnd))
+    }
+    function pastePlain() { area.forceActiveFocus(); area.paste() }
+
+    // applies a change from TextTools as one undo step; false if there was none
+    function applyEdit(e) {
+        if (!e || e.start === undefined) return false
+        hl.replaceRanges([e], area.cursorPosition)
+        if (e.selStart === e.selEnd) area.cursorPosition = e.selStart
+        else area.select(e.selStart, e.selEnd)
+        if (mode === "live") unfoldAround(e.selStart)   // moved into a folded section: show it
+        flick.ensureVisible(area.positionToRectangle(e.selEnd))
+        return true
+    }
+    readonly property bool canEdit: showNote && mode !== "read"
+    function inTable() { return canEdit && TextTools.tableAt(area.text, area.cursorPosition).cols !== undefined }
+    function tableEdit(op) {
+        applyEdit(op === "format" ? TextTools.tableMove(area.text, area.cursorPosition, "format")
+                                  : TextTools.tableEdit(area.text, area.cursorPosition, op))
+        area.forceActiveFocus()
+    }
+    function insertTable() {
+        if (mode === "read") setMode(lastEditMode)
+        applyEdit(TextTools.insertTable(area.text, area.selectionStart, area.selectionEnd, 2, 3))
+        Qt.callLater(() => area.forceActiveFocus())
     }
 
     // "live" (live preview) | "edit" (source) | "split" | "read"
@@ -288,7 +317,7 @@ Item {
         const h = findHits[findIndex]
         // the match must still be what's selected (the text may have changed)
         if (area.selectionStart !== h.start || area.selectionEnd !== h.start + h.length) { runFind(0, true); return }
-        const after = hl.replaceRanges([h])
+        const after = hl.replaceRanges([h], area.cursorPosition)
         area.cursorPosition = after
         runFind(0, true)
     }
@@ -297,7 +326,7 @@ Item {
         runFind(0, true)
         const n = findHits.length
         if (n === 0) return
-        const after = hl.replaceRanges(findHits)
+        const after = hl.replaceRanges(findHits, area.cursorPosition)
         area.cursorPosition = Math.max(0, Math.min(after, area.length))
         runFind(0, true)
         message(n === 1 ? qsTr("Replaced 1 match") : qsTr("Replaced %1 matches").arg(n))
@@ -1113,6 +1142,7 @@ Item {
                         if (tag !== "") link = "tag:" + tag
                     }
                     editorMenu.link = link
+                    editorMenu.onTable = ed.inTable()
                     editorMenu.popup()
                 }
             }
@@ -1181,6 +1211,10 @@ Item {
                     marker = (m[2] !== undefined ? m[2] : (parseInt(m[3]) + 1) + m[4])
                              + (m[5] !== undefined ? " [ ]" : "") + " "
                 const ins = "\n" + (m ? m[1] : "") + marker
+                if (m && m[3] !== undefined) {   // numbered: the items below count on from it
+                    ed.applyEdit(TextTools.insertRenumbered(text, pos, ins))
+                    return true
+                }
                 insert(pos, ins)
                 cursorPosition = pos + ins.length
                 return true
@@ -1192,25 +1226,18 @@ Item {
             }
 
             function indent() {
-                const pos = cursorPosition
-                if (selectionStart === selectionEnd && !isListLine(pos)) {
-                    insert(pos, "    ")
-                    cursorPosition = pos + 4
-                    return
-                }
-                const ls = lineStart(pos)
-                insert(ls, "    ")
-                cursorPosition = pos + 4
+                if (ed.applyEdit(TextTools.tableMove(text, cursorPosition, "next"))) return
+                if (ed.applyEdit(TextTools.indent(text, selectionStart, selectionEnd, false))) return
+                if (isListLine(selectionStart)) return       // already as deep as it can go
+                const s = selectionStart
+                if (selectionStart !== selectionEnd) remove(selectionStart, selectionEnd)
+                insert(s, "    ")
+                cursorPosition = s + 4
             }
 
             function outdent() {
-                const pos = cursorPosition
-                const ls = lineStart(pos)
-                const lead = /^ {1,4}|^\t/.exec(text.substring(ls, lineEnd(pos)))
-                if (!lead) return
-                const n = lead[0].length
-                remove(ls, ls + n)
-                cursorPosition = Math.max(ls, pos - n)
+                if (ed.applyEdit(TextTools.tableMove(text, cursorPosition, "prev"))) return
+                ed.applyEdit(TextTools.indent(text, selectionStart, selectionEnd, true))
             }
 
             function wrapSelection(marker) {
@@ -1227,6 +1254,10 @@ Item {
             }
 
             function toggleTask() {
+                if (getText(selectionStart, selectionEnd).indexOf("\n") >= 0) {
+                    ed.applyEdit(TextTools.toggleTasks(text, selectionStart, selectionEnd))
+                    return
+                }
                 const pos = cursorPosition
                 const ls = lineStart(pos)
                 const line = text.substring(ls, lineEnd(pos))
@@ -1263,7 +1294,13 @@ Item {
                     }
                     if (event.key === Qt.Key_Escape) { ed.acActive = false; event.accepted = true; return }
                 }
-                // images / files on the clipboard become attachments
+                if (ctrl && shift && event.key === Qt.Key_V) { ed.pastePlain(); event.accepted = true; return }
+                if ((event.modifiers & Qt.AltModifier) && !ctrl && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                    ed.applyEdit(TextTools.moveLines(text, selectionStart, selectionEnd, event.key === Qt.Key_Up ? -1 : 1))
+                    event.accepted = true
+                    return
+                }
+                // images / files on the clipboard become attachments, web pages Markdown
                 if ((ctrl && !shift && event.key === Qt.Key_V) || (shift && event.key === Qt.Key_Insert)) {
                     if (ed.pasteSmart()) { event.accepted = true; return }
                 }
@@ -1279,6 +1316,9 @@ Item {
                 }
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     if (ctrl) { toggleTask(); event.accepted = true }
+                    else if (!shift && selectionStart === selectionEnd
+                             && text.substring(lineStart(cursorPosition), cursorPosition).trim() !== ""
+                             && ed.applyEdit(TextTools.tableMove(text, cursorPosition, "down"))) event.accepted = true
                     else if (!shift && handleReturn()) event.accepted = true
                 } else if (event.key === Qt.Key_Tab && !ctrl) {
                     indent(); event.accepted = true
@@ -1356,10 +1396,27 @@ Item {
     }
 
     MMenu {
+        id: tableMenu
+        MAction { text: qsTr("Add row above"); iconName: "plus"; onTriggered: ed.tableEdit("rowAbove") }
+        MAction { text: qsTr("Add row below"); iconName: "plus"; onTriggered: ed.tableEdit("rowBelow") }
+        MAction { text: qsTr("Add column to the left"); iconName: "plus"; onTriggered: ed.tableEdit("colLeft") }
+        MAction { text: qsTr("Add column to the right"); iconName: "plus"; onTriggered: ed.tableEdit("colRight") }
+        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
+        MAction { text: qsTr("Align column left"); iconName: "alignLeft"; onTriggered: ed.tableEdit("alignLeft") }
+        MAction { text: qsTr("Align column centre"); iconName: "alignCenter"; onTriggered: ed.tableEdit("alignCenter") }
+        MAction { text: qsTr("Align column right"); iconName: "alignRight"; onTriggered: ed.tableEdit("alignRight") }
+        MAction { text: qsTr("Line up columns"); iconName: "table"; onTriggered: ed.tableEdit("format") }
+        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
+        MAction { text: qsTr("Delete row"); iconName: "trash"; danger: true; onTriggered: ed.tableEdit("deleteRow") }
+        MAction { text: qsTr("Delete column"); iconName: "trash"; danger: true; onTriggered: ed.tableEdit("deleteCol") }
+    }
+
+    MMenu {
         id: editorMenu
         property string link: ""
         property var spell: ({})          // misspelled word under the click: {start, length, word}
         property var suggestions: []
+        property bool onTable: false
         readonly property bool hasSel: area.selectedText.length > 0
         readonly property bool onMisspelling: spell.word !== undefined
         // spelling suggestions first
@@ -1395,6 +1452,7 @@ Item {
         MAction { text: qsTr("Cut"); iconName: "cut"; enabled: editorMenu.hasSel; onTriggered: area.cut() }
         MAction { text: qsTr("Copy"); iconName: "copy"; enabled: editorMenu.hasSel; onTriggered: area.copy() }
         MAction { text: qsTr("Paste"); iconName: "paste"; onTriggered: { if (!ed.pasteSmart()) area.paste() } }
+        MAction { text: qsTr("Paste as plain text"); iconName: "paste"; hidden: !Prefs.smartPaste; onTriggered: ed.pastePlain() }
         MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
         MAction { text: qsTr("Bold"); iconName: "bold"; onTriggered: area.wrapSelection("**") }
         MAction { text: qsTr("Italic"); iconName: "italic"; onTriggered: area.wrapSelection("*") }
@@ -1415,6 +1473,8 @@ Item {
             }
         }
         MAction { text: qsTr("Toggle checkbox"); iconName: "task"; onTriggered: area.toggleTask() }
+        MAction { text: qsTr("Table…"); iconName: "table"; hidden: !editorMenu.onTable; onTriggered: Qt.callLater(() => tableMenu.popup()) }
+        MAction { text: qsTr("Insert table"); iconName: "table"; hidden: editorMenu.onTable; onTriggered: ed.insertTable() }
         MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
         MAction { text: qsTr("Select all"); iconName: "selectAll"; enabled: area.length > 0; onTriggered: area.selectAll() }
     }
