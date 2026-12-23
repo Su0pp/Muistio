@@ -14,6 +14,8 @@ Item {
     property var keyHandler: null
     property var quotes: []
     property var embeds: []
+    property var headings: []      // for checklist progress next to them
+    property var headingPos: []
     property int layoutRev: 0
     signal toggleFold(string key)
 
@@ -36,6 +38,13 @@ Item {
         for (let i = 0; i < list.length; ++i)
             if (list[i] >= 0 && list[i] <= top) idx = i
         return idx
+    }
+    function scrollToTask(ordinal) {
+        const at = renderer.taskPosition(ordinal)
+        if (at < 0) return
+        view.select(at + 1, renderer.blockEnd(at))
+        const r = view.positionToRectangle(at)
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, view.y + r.y - flick.height / 3))
     }
     function plainText() { return view.getText(0, view.length) }
     function selectRange(start, end) {
@@ -140,6 +149,23 @@ Item {
                 }
             }
 
+            // checklist progress after headings with tasks under them
+            Repeater {
+                model: Prefs.showProgress ? pv.headings.length : 0
+                delegate: ProgressBadge {
+                    required property int index
+                    readonly property var head: pv.headings[index]
+                    readonly property int start: index < pv.headingPos.length ? pv.headingPos[index] : -1
+                    readonly property rect end: (pv.layoutRev, start >= 0 ? view.positionToRectangle(renderer.blockEnd(start)) : Qt.rect(0, 0, 0, 0))
+                    visible: start >= 0 && total > 0
+                    done: head ? head.done || 0 : 0
+                    total: head ? head.total || 0 : 0
+                    fontSize: Math.max(11, Prefs.fontSize - 3)
+                    x: Math.min(end.x + 14, view.width - width)
+                    y: end.y + (end.height - height) / 2 + 1
+                }
+            }
+
             // purple bar beside each quote (same as live preview)
             Repeater {
                 model: pv.quotes
@@ -168,6 +194,7 @@ Item {
                 onRendered: {
                     pv.quotes = renderer.quoteRanges()
                     pv.embeds = renderer.embedRanges()
+                    pv.headingPos = renderer.headingPositions()
                     Qt.callLater(() => pv.layoutRev++)
                     pv.rendered()
                 }

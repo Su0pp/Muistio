@@ -257,6 +257,11 @@ Popup {
                         MSwitch { checked: Prefs.smoothScroll; onToggled: Prefs.smoothScroll = !Prefs.smoothScroll }
                     }
                     SettingRow {
+                        title: qsTr("Checklist progress")
+                        subtitle: qsTr("How many tasks are done, next to headings and in the sidebar")
+                        MSwitch { checked: Prefs.showProgress; onToggled: Prefs.showProgress = !Prefs.showProgress }
+                    }
+                    SettingRow {
                         title: qsTr("Word count")
                         subtitle: qsTr("Words, reading time and word goal in the corner")
                         MSwitch { checked: Prefs.showWordCount; onToggled: Prefs.showWordCount = !Prefs.showWordCount }

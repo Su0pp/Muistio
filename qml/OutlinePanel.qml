@@ -78,12 +78,22 @@ Item {
                 Text {
                     x: 20
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - 30
+                    width: parent.width - 30 - (prog.visible ? prog.width + 8 : 0)
                     text: row.modelData.text
                     elide: Text.ElideRight
                     color: row.active ? Theme.fg : (row.depth === 0 ? Theme.fgDim : Theme.muted)
                     font.pixelSize: row.depth === 0 ? 14 : 13
                     font.weight: row.active || row.depth === 0 ? Font.Medium : Font.Normal
+                }
+                ProgressBadge {
+                    id: prog
+                    visible: Prefs.showProgress && total > 0
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    fontSize: 11
+                    done: row.modelData.done || 0
+                    total: row.modelData.total || 0
                 }
                 HoverHandler { id: hov; cursorShape: Qt.PointingHandCursor }
                 TapHandler { id: tap; onTapped: panel.jump(row.index) }

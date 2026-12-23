@@ -1,9 +1,15 @@
-# Muistio
+<p align="center">
+  <img src="data/muistio.svg" width="112" alt="Muistio icon" />
+</p>
 
-[![Build](https://github.com/Su0pp/Muistio/actions/workflows/build.yml/badge.svg)](https://github.com/Su0pp/Muistio/actions/workflows/build.yml)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-![Platform: Linux](https://img.shields.io/badge/platform-Linux-lightgrey.svg)
-![Qt 6](https://img.shields.io/badge/Qt-6.4%2B-41cd52.svg)
+<h1 align="center">Muistio</h1>
+
+<p align="center">
+  <a href="https://github.com/Su0pp/Muistio/actions/workflows/build.yml"><img src="https://github.com/Su0pp/Muistio/actions/workflows/build.yml/badge.svg" alt="Build" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0" /></a>
+  <img src="https://img.shields.io/badge/platform-Linux-lightgrey.svg" alt="Platform: Linux" />
+  <img src="https://img.shields.io/badge/Qt-6.4%2B-41cd52.svg" alt="Qt 6.4+" />
+</p>
 
 A Markdown notes app for Linux, in the spirit of Obsidian but without vaults: your notes are plain
 `.md` files in an ordinary folder. Built with C++, Qt 6 and QML, themed in Tokyo Night with
@@ -53,6 +59,11 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 - **Drag notes and folders** onto another folder to move them, or use *Move to…* in the right-click
   menu. Links to and from moved notes are updated: `[[Folder/Note]]` paths, relative Markdown links
   and images, including the ones inside the moved notes. Renaming a folder updates links too.
+- **Tasks view** (Ctrl+Shift+T): every open task from every note in one tab, grouped by note and
+  heading. Tick tasks there, click one to jump to it, collapse notes you don't need, and filter by
+  text, `tag:`, `path:` or `file:`.
+- **Checklist progress**: how many tasks are done ("34 / 120"), next to headings, in the outline and
+  next to notes in the sidebar.
 - **Export** (Ctrl+Shift+S) a note as **PDF** (A4 or Letter, with page numbers) or a single
   self-contained **HTML** file, looking like the reading view: in Muistio's colours, or light for
   printing. Embedded notes and pictures come along; front matter is left out.
@@ -201,6 +212,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 | Ctrl+P | Command palette |
 | Ctrl+F / Ctrl+H | Find / replace in note |
 | Ctrl+Shift+F | Search all notes |
+| Ctrl+Shift+T | All tasks |
 | Ctrl+Shift+H | Note history |
 | Ctrl+Shift+S | Export as PDF or HTML |
 | Ctrl+E | Switch between editing and the reading view |
@@ -221,7 +233,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 ### Settings
 
 - **Appearance:** colours (wallpaper or Tokyo Night), text size, line width, scroll speed, smooth
-  scrolling, word count.
+  scrolling, checklist progress, word count.
 - **Editing:** live preview or source mode, opening notes in the reading view, closing `[[` automatically,
   strict line breaks.
 - **Files:** notes folder, daily notes and attachments folders, where new notes go, updating links when

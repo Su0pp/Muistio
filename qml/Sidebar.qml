@@ -19,6 +19,7 @@ Item {
     signal openNoteNewTab(string path)
     signal requestCheatsheet()
     signal requestSettings()
+    signal requestTasks()
     signal openMatch(string path, int start, int length)
     signal requestMove(string path)
 
@@ -219,6 +220,12 @@ Item {
                 icon: "folderAdd"
                 tooltip: qsTr("New folder (Ctrl+Shift+N)")
                 onClicked: side.requestNewFolder(side.selectedPath)
+            }
+            FilledButton {
+                tonal: true
+                icon: "task"
+                tooltip: qsTr("All tasks (Ctrl+Shift+T)")
+                onClicked: side.requestTasks()
             }
             FilledButton {
                 id: calButton
@@ -461,6 +468,8 @@ Item {
                 required property bool expanded
                 required property bool hasChildren
                 required property string snippet
+                required property int tasksDone
+                required property int tasksTotal
 
                 readonly property bool selected: side.selectedPath === path
                 readonly property bool renaming: side.renamingPath === path
@@ -537,6 +546,13 @@ Item {
                             color: Theme.muted
                             font.pixelSize: 11
                         }
+                    }
+
+                    ProgressBadge {
+                        visible: Prefs.showProgress && row.tasksTotal > 0 && !row.renaming
+                        fontSize: 11
+                        done: row.tasksDone
+                        total: row.tasksTotal
                     }
 
                     TextField {

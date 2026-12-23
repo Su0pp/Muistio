@@ -1313,6 +1313,25 @@ QVariantList MarkdownRenderer::headingPositions() const
     return out;
 }
 
+int MarkdownRenderer::taskPosition(int ordinal) const
+{
+    if (!m_quickDoc)
+        return -1;
+    QTextDocument *doc = m_quickDoc->textDocument();
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
+        if (b.blockFormat().hasProperty(kTaskOrdinal) && b.blockFormat().intProperty(kTaskOrdinal) == ordinal)
+            return b.position();
+    return -1;
+}
+
+int MarkdownRenderer::blockEnd(int pos) const
+{
+    if (!m_quickDoc)
+        return -1;
+    const QTextBlock b = m_quickDoc->textDocument()->findBlock(pos);
+    return b.isValid() ? b.position() + b.length() - 1 : -1;
+}
+
 int MarkdownRenderer::blockStart(int pos) const
 {
     if (!m_quickDoc)

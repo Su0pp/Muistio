@@ -32,7 +32,9 @@ public:
         DepthRole,
         ExpandedRole,
         HasChildrenRole,
-        SnippetRole
+        SnippetRole,
+        TasksDoneRole,
+        TasksTotalRole
     };
 
     explicit NoteStore(QObject *parent = nullptr);
@@ -77,6 +79,14 @@ public:
     Q_INVOKABLE QString findFile(const QString &name, const QString &fromPath = {}) const;
     Q_INVOKABLE QString createNamedNote(const QString &name, const QString &where = {});
     Q_INVOKABLE int taskCharPos(const QString &text, int ordinal) const;
+    // every task in every note, for the tasks view: [{path, name, folder, done,
+    // total, tasks: [{ordinal, text, done, indent, heading, level, section,
+    // sectionDone, sectionTotal}]}].
+    // The query takes text and tag: / path: / file: filters, like search.
+    Q_INVOKABLE QVariantList taskList(const QString &query) const;
+    // ticks or unticks a task from outside the note; `text` guards against the
+    // note having changed since the list was made
+    Q_INVOKABLE bool setTaskDone(const QString &path, int ordinal, const QString &text, bool done);
     Q_INVOKABLE QString linkAt(const QString &text, int pos) const;
     Q_INVOKABLE bool isInside(const QString &path) const { return insideRoot(path); }
     // files opened from outside the notes folder (file manager, command line)
@@ -124,7 +134,8 @@ public:
     Q_INVOKABLE bool isPinned(const QString &path) const;
     Q_INVOKABLE void togglePin(const QString &path);
 
-    // outline: [{level, text, pos}]
+    // outline: [{level, text, pos, done, total}]; done/total count the tasks
+    // under the heading, subheadings included
     Q_INVOKABLE QVariantList outline(const QString &text) const;
 
     // daily notes
@@ -185,7 +196,19 @@ private:
         QString text;
         QStringList links; // raw targets: wiki names, or "md:" + relative path
         QStringList tags;  // without '#', original case
+        int tasksDone = 0;
+        int tasksTotal = 0;
     };
+
+    struct Task {
+        int ordinal = 0;
+        int markPos = 0; // the space or x between the brackets
+        bool done = false;
+        int indent = 0;
+        QString text; // after the checkbox, as written
+    };
+    static QVector<Task> parseTasks(const QString &text);
+    static QString plainText(QString markdown);
 
     static QStringList parseTags(const QString &text);
     void movePinned(const QString &oldPath, const QString &newPath);

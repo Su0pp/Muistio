@@ -23,7 +23,7 @@ Item {
         return NoteStore.isInside(path) ? "goals/" + path.substring(NoteStore.rootPath.length + 1)
                                         : "goalsOutside/" + encodeURIComponent(path)
     }
-    function loadGoal() { wordGoal = path === "" || path === "graph:" ? 0 : Number(NoteStore.setting(goalKey(), 0)) || 0 }
+    function loadGoal() { wordGoal = path === "" || path === "graph:" || path === "tasks:" ? 0 : Number(NoteStore.setting(goalKey(), 0)) || 0 }
     function setGoal(n) {
         wordGoal = Math.max(0, Math.round(n))
         NoteStore.setSetting(goalKey(), wordGoal)
@@ -37,8 +37,13 @@ Item {
     }
     property var cursorMemory: ({})
     property var scrollMemory: ({})
-    property bool graphActive: false
-    readonly property bool showNote: path !== "" && !graphActive
+    property string special: ""      // "graph:" or "tasks:" when that tab is showing
+    readonly property bool graphActive: special === "graph:"
+    readonly property bool tasksActive: special === "tasks:"
+    readonly property bool showNote: path !== "" && special === ""
+    signal taskOpen(string path, int ordinal)
+    signal tasksOpenNote(string path)
+    function focusTasksFilter() { tasksView.focusFilter() }
 
     // tabs (owned by Main)
     property var tabs: []
@@ -59,6 +64,7 @@ Item {
         let id = ""
         if (ctrl && event.key === Qt.Key_E) id = shift ? "split" : "toggleRead"
         else if (ctrl && !shift && event.key === Qt.Key_T) id = "newTab"
+        else if (ctrl && shift && event.key === Qt.Key_T) id = "tasks"
         else if (ctrl && !shift && event.key === Qt.Key_W) id = "closeTab"
         else if (ctrl && !shift && event.key === Qt.Key_G) id = "graph"
         else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown)) id = "nextTab"
@@ -297,8 +303,47 @@ Item {
         message(n === 1 ? qsTr("Replaced 1 match") : qsTr("Replaced %1 matches").arg(n))
     }
 
+    // open the folded sections around a position, so it can be shown
+    property int pendingTask: -1
+    function unfoldAround(pos) {
+        const f = folded.slice()
+        let level = 7
+        for (let i = headings.length - 1; i >= 0; --i) {
+            const h = headings[i]
+            if (h.pos > pos || h.level >= level) continue
+            level = h.level
+            const at = f.indexOf(h.level + "|" + h.text.trim())
+            if (at >= 0) f.splice(at, 1)
+        }
+        if (f.length === folded.length) return false
+        folded = f
+        saveFolds()
+        return true
+    }
+    // jump to the nth task of the note
+    function revealTask(ordinal) {
+        const pos = NoteStore.taskCharPos(area.text, ordinal)
+        if (pos < 0) return
+        const opened = unfoldAround(pos)
+        if (mode === "read") {
+            if (opened) pendingTask = ordinal   // once the reading view has redrawn
+            preview.scrollToTask(ordinal)
+            return
+        }
+        const go = () => {
+            let end = area.text.indexOf("\n", pos)
+            if (end < 0) end = area.length
+            area.cursorPosition = end
+            const r = area.positionToRectangle(pos)
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, area.y + r.y - flick.height / 3))
+            focusBody()
+        }
+        if (opened) Qt.callLater(go); else go()
+    }
+
     // jump to a search result: select it in the editor, or the same occurrence in the reading view
     function revealMatch(start, length) {
+        if (mode !== "read" && unfoldAround(start)) { Qt.callLater(() => revealMatch(start, length)); return }
         if (mode !== "read") {
             area.select(start, Math.min(area.length, start + length))
             flick.ensureVisible(area.positionToRectangle(start))
@@ -934,6 +979,22 @@ Item {
                             }
                         }
                     }
+                    // checklist progress after the heading
+                    ProgressBadge {
+                        readonly property var head: deco.kind === "heading" ? ed.headings.find(h => h.pos === deco.modelData.pos) : undefined
+                        readonly property rect end: {
+                            ed.layoutRev
+                            if (!head || deco.modelData.pos > area.length) return Qt.rect(0, 0, 0, 0)
+                            const nl = area.text.indexOf("\n", deco.modelData.pos)
+                            return area.positionToRectangle(nl < 0 ? area.length : nl)
+                        }
+                        visible: Prefs.showProgress && total > 0
+                        done: head ? head.done || 0 : 0
+                        total: head ? head.total || 0 : 0
+                        fontSize: Math.max(11, Prefs.fontSize - 3)
+                        x: Math.min(end.x + 14, area.width - width)
+                        y: end.y + (end.height - height) / 2 + 1
+                    }
                     // fold arrow in the left margin
                     Item {
                         visible: deco.kind === "heading"
@@ -1258,6 +1319,7 @@ Item {
         onLinkActivated: (link) => ed.linkActivated(link)
         onToggleTask: (ordinal) => ed.toggleTaskAt(ordinal)
         folded: ed.folded
+        headings: ed.headings
         keyHandler: (event) => ed.handleAppKey(event)
         onToggleFold: (key) => ed.toggleFold(key)
         onRendered: {
@@ -1265,6 +1327,11 @@ Item {
                 const i = ed.pendingHeading
                 ed.pendingHeading = -1
                 preview.scrollToHeading(i)
+            }
+            if (ed.pendingTask >= 0) {
+                const t = ed.pendingTask
+                ed.pendingTask = -1
+                preview.scrollToTask(t)
             }
             if (ed.mode === "read") ed.updateActiveHeading()
         }
@@ -1757,11 +1824,24 @@ Item {
         onCreateNote: (name) => ed.graphCreate(name)
     }
 
+    // ---------------------------------------------------------- tasks tab
+    TasksView {
+        id: tasksView
+        anchors.top: toolbar.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 6
+        visible: ed.tasksActive
+        onOpenTask: (p, ordinal) => ed.taskOpen(p, ordinal)
+        onOpenNote: (p) => ed.tasksOpenNote(p)
+    }
+
     // --------------------------------------------------------- empty state
     EmptyState {
         anchors.fill: parent
         anchors.topMargin: 60
-        visible: ed.path === "" && !ed.graphActive
+        visible: ed.path === "" && ed.special === ""
         hasNotes: NoteStore.noteCount > 0
         onNewNote: ed.requestNewNote()
     }

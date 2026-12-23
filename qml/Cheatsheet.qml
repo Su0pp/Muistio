@@ -78,6 +78,7 @@ Popup {
         { keys: "Ctrl+Shift+H", what: qsTr("Note history") },
         { keys: "Ctrl+Shift+S", what: qsTr("Export as PDF or HTML") },
         { keys: "Ctrl+Shift+F", what: qsTr("Search all notes (tag: path: file: filters)") },
+        { keys: "Ctrl+Shift+T", what: qsTr("All tasks") },
         { keys: "Ctrl+G", what: qsTr("Graph view") },
         { group: qsTr("Tabs & view") },
         { keys: "Ctrl+T", what: qsTr("New tab") },

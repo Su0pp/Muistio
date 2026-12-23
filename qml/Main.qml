@@ -53,20 +53,21 @@ ApplicationWindow {
     onSidebarShownChanged: NoteStore.setSetting("sidebarShown", sidebarShown)
 
     // ---------------------------------------------------------------- tabs
-    property var tabs: []           // note paths, or "graph:"
+    property var tabs: []           // note paths, or "graph:" / "tasks:"
+    function isSpecial(t) { return t === "graph:" || t === "tasks:" }
     property int currentTab: -1
 
     function saveTabs() {
         const root = NoteStore.rootPath.length + 1
         // notes folder tabs are stored relative to it, opened files by full path
-        NoteStore.setSetting("tabs", tabs.map(t => (t === "graph:" || !NoteStore.isInside(t)) ? t : t.substring(root)))
+        NoteStore.setSetting("tabs", tabs.map(t => (isSpecial(t) || !NoteStore.isInside(t)) ? t : t.substring(root)))
         NoteStore.setSetting("currentTab", currentTab)
     }
     function showInTab(p, newTab) {
         let i = tabs.indexOf(p)
         if (i < 0) {
             const t = tabs.slice()
-            if (newTab || t.length === 0 || currentTab < 0 || t[currentTab] === "graph:") {
+            if (newTab || t.length === 0 || currentTab < 0 || isSpecial(t[currentTab])) {
                 i = currentTab + 1
                 t.splice(i, 0, p)
             } else {
@@ -81,11 +82,11 @@ ApplicationWindow {
         if (i < 0 || i >= tabs.length) return
         currentTab = i
         const p = tabs[i]
-        if (p === "graph:") {
+        if (isSpecial(p)) {
             editor.save()
-            editor.graphActive = true
+            editor.special = p
         } else {
-            editor.graphActive = false
+            editor.special = ""
             sidebar.selectedPath = p
             editor.open(p)
         }
@@ -102,7 +103,7 @@ ApplicationWindow {
         tabs = t
         if (t.length === 0) {
             currentTab = -1
-            editor.graphActive = false
+            editor.special = ""
             editor.closeNote()
             saveTabs()
             return
@@ -118,11 +119,13 @@ ApplicationWindow {
         switcher.openInNewTab = true
         switcher.open()
     }
-    function openGraph() {
-        const i = tabs.indexOf("graph:")
+    function openGraph() { openSpecial("graph:") }
+    function openTasks() { openSpecial("tasks:") }
+    function openSpecial(which) {
+        const i = tabs.indexOf(which)
         if (i >= 0) { activateTab(i); return }
         const t = tabs.slice()
-        t.splice(currentTab + 1, 0, "graph:")
+        t.splice(currentTab + 1, 0, which)
         tabs = t
         activateTab(currentTab + 1)
     }
@@ -131,12 +134,12 @@ ApplicationWindow {
         const list = typeof v === "string" ? (v === "" ? [] : [v]) : Array.prototype.slice.call(v || [])
         const t = []
         for (const r of list) {
-            let p = r === "graph:" ? r : NoteStore.rootPath + "/" + r
+            let p = isSpecial(r) ? r : NoteStore.rootPath + "/" + r
             if (r.startsWith("/")) {        // a file opened from outside the notes folder
                 if (!NoteStore.exists(r) || NoteStore.isDir(r)) continue
                 p = NoteStore.openExternal(r)
             }
-            if ((p === "graph:" || (NoteStore.exists(p) && !NoteStore.isDir(p))) && t.indexOf(p) < 0) t.push(p)
+            if ((isSpecial(p) || (NoteStore.exists(p) && !NoteStore.isDir(p))) && t.indexOf(p) < 0) t.push(p)
         }
         if (t.length === 0) {
             const last = NoteStore.setting("lastNote", "")
@@ -145,7 +148,7 @@ ApplicationWindow {
         if (t.length === 0) return
         tabs = t
         const c = Math.max(0, Math.min(t.length - 1, NoteStore.setting("currentTab", 0)))
-        if (t[c] !== "graph:") sidebar.reveal(t[c])
+        if (!isSpecial(t[c])) sidebar.reveal(t[c])
         activateTab(c)
     }
 
@@ -277,6 +280,7 @@ ApplicationWindow {
         onOpenNoteNewTab: (path) => win.openNote(path, true)
         onRequestCheatsheet: cheatsheet.open()
         onRequestSettings: settings.open()
+        onRequestTasks: win.openTasks()
         onRequestMove: (path) => movePicker.openFor(path)
         onOpenMatch: (path, start, length) => {
             win.openNote(path)
@@ -379,6 +383,12 @@ ApplicationWindow {
             onTabClosed: (i) => win.closeTab(i)
             onNewTabRequested: win.newTab()
             onGraphOpen: (p, newTab) => { sidebar.reveal(p); win.openNote(p, true) }
+            onTaskOpen: (p, ordinal) => {
+                sidebar.reveal(p)
+                win.openNote(p, true)
+                Qt.callLater(() => editor.revealTask(ordinal))
+            }
+            onTasksOpenNote: (p) => { sidebar.reveal(p); win.openNote(p, true) }
             onGraphCreate: (name) => {
                 const p = NoteStore.createNamedNote(name, "")
                 if (p !== "") win.openNote(p, true)
@@ -388,6 +398,7 @@ ApplicationWindow {
                 if (id === "newTab") win.newTab()
                 else if (id === "closeTab") win.closeTab(win.currentTab)
                 else if (id === "graph") win.openGraph()
+                else if (id === "tasks") win.openTasks()
                 else if (id === "nextTab") win.cycleTab(1)
                 else if (id === "prevTab") win.cycleTab(-1)
                 else if (id === "help") cheatsheet.open()
@@ -481,7 +492,7 @@ ApplicationWindow {
         function onRootPathChanged() {
             win.tabs = []
             win.currentTab = -1
-            editor.graphActive = false
+            editor.special = ""
             editor.closeNote()
             sidebar.selectedPath = ""
             snack.show(qsTr("Now using %1").arg(NoteStore.rootPath.replace(/^\/home\/[^/]+/, "~")))
@@ -530,6 +541,7 @@ ApplicationWindow {
             { title: qsTr("New tab"), icon: "plus", shortcut: "Ctrl+T", run: () => win.newTab() },
             { title: qsTr("Next tab"), icon: "chevron", shortcut: "Ctrl+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(1) },
             { title: qsTr("Previous tab"), icon: "chevronLeft", shortcut: "Ctrl+Shift+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(-1) },
+            { title: qsTr("Show all tasks"), icon: "task", shortcut: "Ctrl+Shift+T", run: () => win.openTasks() },
             { title: qsTr("Open graph view"), icon: "graph", shortcut: "Ctrl+G", run: () => win.openGraph() },
             { title: qsTr("Show local graph"), icon: "graph", shortcut: "", run: () => win.showPanel("graph") },
             { title: qsTr("Collapse all headings"), icon: "foldAll", shortcut: "", available: () => editor.showNote, run: () => editor.foldAll() },
@@ -579,7 +591,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+N"; onActivated: win.newFolder(sidebar.selectedPath) }
     Shortcut { sequence: StandardKey.Save; onActivated: editor.save() }
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: { if (!win.sidebarShown) win.sidebarShown = true; sidebar.showFullSearch() } }
-    Shortcut { sequence: "Ctrl+F"; enabled: editor.path !== ""; onActivated: editor.openFind() }
+    Shortcut { sequence: "Ctrl+F"; enabled: editor.path !== "" || editor.tasksActive; onActivated: editor.tasksActive ? editor.focusTasksFilter() : editor.openFind() }
     Shortcut { sequence: "Ctrl+Shift+S"; enabled: editor.path !== "" && editor.path !== "graph:"; onActivated: win.showExport() }
     Shortcut { sequence: "Ctrl+Shift+H"; enabled: editor.path !== ""; onActivated: win.showHistory() }
     Shortcut { sequence: "Ctrl+H"; enabled: editor.path !== "" && editor.mode !== "read"; onActivated: editor.openFind(undefined, true) }
@@ -594,6 +606,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+T"; onActivated: win.newTab() }
     Shortcut { sequences: ["Ctrl+Tab", "Ctrl+PgDown"]; onActivated: win.cycleTab(1) }
     Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab", "Ctrl+PgUp"]; onActivated: win.cycleTab(-1) }
+    Shortcut { sequence: "Ctrl+Shift+T"; onActivated: win.openTasks() }
     Shortcut { sequence: "Ctrl+G"; onActivated: win.openGraph() }
     Shortcut { sequences: ["F1", "Ctrl+/"]; onActivated: cheatsheet.open() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settings.open() }

@@ -53,6 +53,10 @@ public:
     Q_INVOKABLE QVariantList quoteRanges() const;
     Q_INVOKABLE QVariantList embedRanges() const { return m_embedRanges; }
     Q_INVOKABLE void refresh() { render(); }
+    // where the task with this source ordinal is shown, or -1 (folded away)
+    Q_INVOKABLE int taskPosition(int ordinal) const;
+    // the end of the line `pos` is on
+    Q_INVOKABLE int blockEnd(int pos) const;
 
     // For export: renders `markdown` into a standalone document with nothing
     // folded, no fold arrows, and backgrounds on quotes and embeds (which the

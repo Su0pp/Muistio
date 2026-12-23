@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Muistio
 
-// Open notes as tabs; "graph:" is the graph view
+// Open notes as tabs; "graph:" and "tasks:" are the graph and tasks views
 Item {
     id: strip
     property var tabs: []
@@ -13,7 +13,7 @@ Item {
 
     implicitHeight: 40
 
-    function title(t) { return t === "graph:" ? qsTr("Graph") : NoteStore.baseName(t) }
+    function title(t) { return t === "graph:" ? qsTr("Graph") : t === "tasks:" ? qsTr("Tasks") : NoteStore.baseName(t) }
 
     ListView {
         id: list
@@ -37,6 +37,7 @@ Item {
             required property int index
             readonly property bool active: index === strip.current
             readonly property bool isGraph: modelData === "graph:"
+            readonly property bool isTasks: modelData === "tasks:"
             // natural width, shrinking evenly when space is tight
             readonly property real fair: (ListView.view.width - (ListView.view.count - 1) * 4) / Math.max(1, ListView.view.count)
             readonly property bool showClose: active || tm.containsMouse
@@ -67,7 +68,7 @@ Item {
                 spacing: 8
                 Icon {
                     anchors.verticalCenter: parent.verticalCenter
-                    name: tab.isGraph ? "graph" : "note"
+                    name: tab.isGraph ? "graph" : tab.isTasks ? "task" : "note"
                     size: 15
                     color: tab.active ? Theme.blue : Theme.muted
                 }
@@ -92,7 +93,7 @@ Item {
                 onClicked: strip.closeTab(tab.index)
             }
             Tip {
-                visible: tm.containsMouse && !tab.isGraph
+                visible: tm.containsMouse && !tab.isGraph && !tab.isTasks
                 text: {
                     const f = NoteStore.relativeFolder(tab.modelData)
                     return f === "" ? strip.title(tab.modelData) : f + "/" + strip.title(tab.modelData)

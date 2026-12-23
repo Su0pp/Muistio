@@ -46,6 +46,10 @@ NoteStore::NoteStore(QObject *parent)
     m_indexSignal.setSingleShot(true);
     m_indexSignal.setInterval(200);
     connect(&m_indexSignal, &QTimer::timeout, this, &NoteStore::indexChanged);
+    connect(this, &NoteStore::indexChanged, this, [this] {
+        if (!m_nodes.isEmpty()) // checklist progress in the sidebar
+            emit dataChanged(index(0), index(int(m_nodes.size()) - 1), {TasksDoneRole, TasksTotalRole});
+    });
 
     rebuild();
 }
@@ -71,6 +75,13 @@ QVariant NoteStore::data(const QModelIndex &index, int role) const
     case ExpandedRole: return n.expanded;
     case HasChildrenRole: return n.hasChildren;
     case SnippetRole: return n.snippet;
+    case TasksDoneRole:
+    case TasksTotalRole: {
+        const auto it = m_notes.constFind(n.path);
+        if (n.isDir || it == m_notes.constEnd())
+            return 0;
+        return role == TasksDoneRole ? it->tasksDone : it->tasksTotal;
+    }
     }
     return {};
 }
@@ -85,6 +96,8 @@ QHash<int, QByteArray> NoteStore::roleNames() const
         {ExpandedRole, "expanded"},
         {HasChildrenRole, "hasChildren"},
         {SnippetRole, "snippet"},
+        {TasksDoneRole, "tasksDone"},
+        {TasksTotalRole, "tasksTotal"},
     };
 }
 
@@ -865,17 +878,20 @@ QString NoteStore::createNamedNote(const QString &name, const QString &where)
     return path;
 }
 
-int NoteStore::taskCharPos(const QString &text, int ordinal) const
+// Task lines, numbered the way the reading view numbers them
+QVector<NoteStore::Task> NoteStore::parseTasks(const QString &text)
 {
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
     static const QRegularExpression taskRe(
-        QStringLiteral("^(\\s*(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+)\\[( |x|X)\\](?=\\s|$)"));
-    int count = 0;
+        QStringLiteral("^((\\s*)(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+)\\[( |x|X)\\](?=\\s|$)"));
+    QVector<Task> out;
+    if (!text.contains(QLatin1String("[ ]")) && !text.contains(QLatin1String("[x]"), Qt::CaseInsensitive))
+        return out;
     int lineStart = 0;
     bool inFence = false;
-    const int n = text.size();
+    const int n = int(text.size());
     while (lineStart <= n) {
-        int lineEnd = text.indexOf(QLatin1Char('\n'), lineStart);
+        int lineEnd = int(text.indexOf(QLatin1Char('\n'), lineStart));
         if (lineEnd < 0)
             lineEnd = n;
         const QString line = text.mid(lineStart, lineEnd - lineStart);
@@ -884,14 +900,116 @@ int NoteStore::taskCharPos(const QString &text, int ordinal) const
         } else if (!inFence) {
             const auto m = taskRe.match(line);
             if (m.hasMatch()) {
-                if (count == ordinal)
-                    return lineStart + m.capturedLength(1) + 1;
-                ++count;
+                Task t;
+                t.ordinal = int(out.size());
+                t.markPos = lineStart + int(m.capturedLength(1)) + 1;
+                t.done = m.captured(3) != QLatin1String(" ");
+                for (const QChar c : m.captured(2))
+                    t.indent += c == QLatin1Char('\t') ? 4 : 1;
+                t.text = line.mid(m.capturedEnd()).trimmed();
+                out << t;
             }
         }
         lineStart = lineEnd + 1;
     }
-    return -1;
+    return out;
+}
+
+int NoteStore::taskCharPos(const QString &text, int ordinal) const
+{
+    const QVector<Task> tasks = parseTasks(text);
+    return ordinal >= 0 && ordinal < tasks.size() ? tasks[ordinal].markPos : -1;
+}
+
+// A line of Markdown as plain text, for lists of tasks and headings
+QString NoteStore::plainText(QString s)
+{
+    static const QRegularExpression aliasRe(QStringLiteral("!?\\[\\[[^\\]|\\n]*\\|([^\\]\\n]*)\\]\\]"));
+    static const QRegularExpression wikiRe(QStringLiteral("!?\\[\\[([^\\]\\n]*)\\]\\]"));
+    static const QRegularExpression linkRe(QStringLiteral("!?\\[([^\\]\\n]*)\\]\\([^)\\n]*\\)"));
+    static const QRegularExpression markRe(QStringLiteral("(\\*{1,3}|~~|==|`+)(?=\\S)(.+?)(?<=\\S)\\1"));
+    s.replace(aliasRe, QStringLiteral("\\1"));
+    s.replace(wikiRe, QStringLiteral("\\1"));
+    s.replace(linkRe, QStringLiteral("\\1"));
+    for (int i = 0; i < 3; ++i) { // nested: ***bold** and italic*
+        const QString before = s;
+        s.replace(markRe, QStringLiteral("\\2"));
+        if (s == before)
+            break;
+    }
+    return s.trimmed();
+}
+
+QVariantList NoteStore::taskList(const QString &query) const
+{
+    const Search::Query q = Search::parse(query, Search::Options());
+    QVector<const NoteInfo *> notes;
+    for (const NoteInfo &n : m_notes)
+        if (n.tasksTotal > 0 && Search::passesFilters(q, n.name, relativeFolder(n.path), n.tags))
+            notes << &n;
+    QCollator col;
+    col.setNumericMode(true);
+    col.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(notes.begin(), notes.end(), [&col](const NoteInfo *a, const NoteInfo *b) {
+        const int c = col.compare(a->name, b->name);
+        return c != 0 ? c < 0 : a->path < b->path;
+    });
+
+    QVariantList out;
+    for (const NoteInfo *n : std::as_const(notes)) {
+        const QVector<Task> tasks = parseTasks(n->text);
+        const QVariantList heads = outline(n->text);
+        QVariantList list;
+        int h = -1; // the heading the current task is under
+        QString heading;
+        int level = 0, sectionDone = 0, sectionTotal = 0;
+        for (const Task &t : tasks) {
+            while (h + 1 < heads.size() && heads[h + 1].toMap().value(QStringLiteral("pos")).toInt() < t.markPos) {
+                ++h;
+                const QVariantMap hm = heads[h].toMap();
+                heading = plainText(hm.value(QStringLiteral("text")).toString());
+                level = hm.value(QStringLiteral("level")).toInt();
+                sectionDone = hm.value(QStringLiteral("done")).toInt();
+                sectionTotal = hm.value(QStringLiteral("total")).toInt();
+            }
+            const QString plain = plainText(t.text);
+            if (q.hasText() && !plain.contains(q.text, Qt::CaseInsensitive)
+                && !heading.contains(q.text, Qt::CaseInsensitive))
+                continue;
+            list << QVariantMap{{"ordinal", t.ordinal}, {"text", plain}, {"done", t.done}, {"indent", t.indent},
+                                {"heading", heading}, {"level", level}, {"section", h},
+                                {"sectionDone", sectionDone}, {"sectionTotal", sectionTotal}};
+        }
+        if (list.isEmpty())
+            continue;
+        out << QVariantMap{{"path", n->path}, {"name", n->name}, {"folder", relativeFolder(n->path)},
+                           {"done", n->tasksDone}, {"total", n->tasksTotal}, {"tasks", list}};
+    }
+    return out;
+}
+
+bool NoteStore::setTaskDone(const QString &path, int ordinal, const QString &text, bool done)
+{
+    emit aboutToModifyFiles(); // the editor saves what's on screen first
+    bool ok = false;
+    QString now = readFile(path, &ok);
+    if (!ok) {
+        emit errorOccurred(tr("Couldn't read “%1”").arg(baseName(path)));
+        return false;
+    }
+    const QVector<Task> tasks = parseTasks(now);
+    if (ordinal < 0 || ordinal >= tasks.size() || plainText(tasks[ordinal].text) != text) {
+        emit errorOccurred(tr("That note has changed. The list has been updated, try again."));
+        emit indexChanged();
+        return false;
+    }
+    if (tasks[ordinal].done == done)
+        return true;
+    now[tasks[ordinal].markPos] = done ? QLatin1Char('x') : QLatin1Char(' ');
+    if (!writeNote(path, now))
+        return false;
+    emit noteChangedOnDisk(path);
+    return true;
 }
 
 QString NoteStore::linkAt(const QString &text, int pos) const
@@ -975,6 +1093,10 @@ void NoteStore::indexFile(const QString &path, qint64 mtime, const QString &text
     info.text = text;
     info.links = parseLinks(text);
     info.tags = parseTags(text);
+    for (const Task &t : parseTasks(text)) {
+        ++info.tasksTotal;
+        info.tasksDone += t.done ? 1 : 0;
+    }
     m_notes.insert(path, info);
 }
 
@@ -1789,6 +1911,33 @@ QVariantList NoteStore::outline(const QString &text) const
                 continue;
             ++i;
         }
+    }
+    // checklist progress: each task counts for its heading and that heading's parents
+    const QVector<Task> tasks = parseTasks(text);
+    if (tasks.isEmpty())
+        return out;
+    QVector<int> done(out.size(), 0), total(out.size(), 0), levels, positions;
+    for (const QVariant &v : std::as_const(out)) {
+        levels << v.toMap().value(QStringLiteral("level")).toInt();
+        positions << v.toMap().value(QStringLiteral("pos")).toInt();
+    }
+    int h = -1;
+    for (const Task &t : tasks) {
+        while (h + 1 < positions.size() && positions[h + 1] < t.markPos)
+            ++h;
+        int level = 7;
+        for (int j = h; j >= 0; --j)
+            if (levels[j] < level) {
+                level = levels[j];
+                ++total[j];
+                done[j] += t.done ? 1 : 0;
+            }
+    }
+    for (int j = 0; j < out.size(); ++j) {
+        QVariantMap m = out[j].toMap();
+        m.insert(QStringLiteral("done"), done[j]);
+        m.insert(QStringLiteral("total"), total[j]);
+        out[j] = m;
     }
     return out;
 }

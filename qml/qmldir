@@ -36,3 +36,5 @@ MovePicker 1.0 MovePicker.qml
 HistoryDialog 1.0 HistoryDialog.qml
 Segmented 1.0 Segmented.qml
 ExportDialog 1.0 ExportDialog.qml
+ProgressBadge 1.0 ProgressBadge.qml
+TasksView 1.0 TasksView.qml
