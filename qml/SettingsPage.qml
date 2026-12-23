@@ -303,6 +303,15 @@ Popup {
                         MSwitch { checked: Prefs.autoPairLinks; onToggled: Prefs.autoPairLinks = !Prefs.autoPairLinks }
                     }
                     SettingRow {
+                        title: qsTr("Preview links")
+                        subtitle: qsTr("Shows the note behind a link when you point at it")
+                        Choice {
+                            options: [ { value: "hover", label: qsTr("On hover") }, { value: "ctrl", label: qsTr("Ctrl+hover") }, { value: "off", label: qsTr("Off") } ]
+                            value: Prefs.linkPreview
+                            onPicked: (v) => Prefs.linkPreview = v
+                        }
+                    }
+                    SettingRow {
                         title: qsTr("Smart paste")
                         subtitle: qsTr("Keeps formatting copied from web pages, and turns selected words into a link when you paste a URL. Ctrl+Shift+V always pastes plain text")
                         MSwitch { checked: Prefs.smartPaste; onToggled: Prefs.smartPaste = !Prefs.smartPaste }

@@ -248,17 +248,27 @@ Item {
                                 width: Math.min(implicitWidth, panel.width - 90)
                             }
                         }
-                        HoverHandler { id: chipHov; cursorShape: Qt.PointingHandCursor }
+                        HoverHandler {
+                            id: chipHov
+                            cursorShape: Qt.PointingHandCursor
+                            onHoveredChanged: {
+                                if (!hovered) { LinkHover.leave(); return }
+                                if (!chip.resolved || LinkHover.covered(chip, point.position)) return
+                                const t = chip.modelData.target
+                                LinkHover.track(chip, Qt.rect(0, 0, 1, chip.height), chip.modelData.wiki ? "wiki:" + encodeURIComponent(t) : t, panel.notePath, point.modifiers)
+                            }
+                        }
                         TapHandler {
                             id: chipTap
                             onTapped: {
+                                LinkHover.dismiss()
                                 if (chip.resolved) panel.openNote(chip.modelData.path)
                                 else if (chip.modelData.wiki) panel.followLink("wiki:" + encodeURIComponent(chip.modelData.target))
                                 else panel.followLink(chip.modelData.target)
                             }
                         }
                         Tip {
-                            visible: chipHov.hovered
+                            visible: chipHov.hovered && (!chip.resolved || Prefs.linkPreview !== "hover")
                             text: chip.resolved ? (chip.modelData.folder !== "" ? chip.modelData.folder + "/" + chip.modelData.name : chip.modelData.name)
                                                 : qsTr("Not created yet — click to create")
                         }

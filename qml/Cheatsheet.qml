@@ -42,6 +42,7 @@ Popup {
         { code: "[[Note name]]", html: "<span style='color:" + Theme.purple + "'><u>Note name</u></span>" },
         { code: "[[Note name|shown text]]", html: "<span style='color:" + Theme.purple + "'><u>shown text</u></span>" },
         { code: "[[Note name#Heading]]", html: "<span style='color:" + Theme.purple + "'><u>Note name › Heading</u></span>" },
+        { code: qsTr("Point at a link"), html: qsTr("preview the note behind it") },
         { code: "[text](https://example.com)", html: "<span style='color:" + Theme.blue + "'><u>text</u></span>" },
         { code: "![[image.png]]", html: qsTr("embedded image (paste or drop one in)") },
         { code: "![[Note]]", html: qsTr("another note, shown in place (on a line of its own)") },

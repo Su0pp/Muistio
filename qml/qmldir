@@ -1,5 +1,6 @@
 singleton Theme 1.0 Theme.qml
 singleton Prefs 1.0 Prefs.qml
+singleton LinkHover 1.0 LinkHover.qml
 Icon 1.0 Icon.qml
 IconButton 1.0 IconButton.qml
 FilledButton 1.0 FilledButton.qml
@@ -38,4 +39,6 @@ Segmented 1.0 Segmented.qml
 ExportDialog 1.0 ExportDialog.qml
 ProgressBadge 1.0 ProgressBadge.qml
 TasksView 1.0 TasksView.qml
+LinkPreview 1.0 LinkPreview.qml
+GraphChip 1.0 GraphChip.qml
 TemplatePicker 1.0 TemplatePicker.qml

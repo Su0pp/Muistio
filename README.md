@@ -61,7 +61,12 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   changes.
 - **Links panel**: backlinks with the line they appear in, outgoing links, and unlinked mentions.
 - Renaming a note updates the links to it in every other note.
-- **Graph view** of all notes and links, plus a local graph around the current note.
+- **Link previews**: point at a link to see the note (or section) behind it. The preview scrolls, and
+  its own links work. It can also need Ctrl held down, or be turned off.
+- **Graph view** of all notes and links, coloured by folder or tag if you like. Filter it with the same
+  syntax as search, click a colour in the legend to hide that group, and choose whether to show notes
+  without links and notes that don't exist yet.
+- **Local graph** around the current note, with a slider for how many links away it reaches (1 to 5).
 
 ### Organising
 - Folders in a sidebar tree, with pinned notes at the top.
@@ -287,7 +292,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 - **Appearance:** colours (wallpaper or Tokyo Night), text size, line width, scroll speed, smooth
   scrolling, checklist progress, word count.
 - **Editing:** live preview or source mode, opening notes in the reading view, closing `[[` automatically,
-  smart paste, strict line breaks.
+  previewing links, smart paste, strict line breaks.
 - **Files:** notes folder, daily notes, templates and attachments folders, the daily note template, where new notes go, updating links when
   renaming or moving, asking before moving to the trash.
 - **Spelling:** on or off, which languages to check, and your personal word list.

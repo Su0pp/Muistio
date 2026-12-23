@@ -519,6 +519,12 @@ ApplicationWindow {
         }
     }
 
+    LinkPreview {
+        z: 40
+        onLinkActivated: (link, from) => win.followLink(link, from)
+        onOpenNote: (path) => { sidebar.reveal(path); win.openNote(path) }
+    }
+
     Snackbar { id: snack }
 
     Cheatsheet { id: cheatsheet }

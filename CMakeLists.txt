@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.15.0 LANGUAGES CXX)
+project(muistio VERSION 0.16.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,9 @@ qt_add_resources(muistio "muistio_qml"
         qml/ExportDialog.qml
         qml/ProgressBadge.qml
         qml/TasksView.qml
+        qml/LinkHover.qml
+        qml/LinkPreview.qml
+        qml/GraphChip.qml
         qml/TemplatePicker.qml
         qml/Theme.qml
         qml/Icon.qml

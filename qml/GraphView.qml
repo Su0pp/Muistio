@@ -7,8 +7,15 @@ Item {
     id: gv
     property bool local: false
     property string centerPath: ""      // local graph centre / highlighted note
-    property int depth: 1
-    property bool showUnresolved: false
+    // kept between runs; the local graph has its own set
+    readonly property string prefix: local ? "localGraph" : "graph"
+    property int depth: NoteStore.setting("graphDepth", 1)
+    property bool showUnresolved: NoteStore.setting(prefix + "Uncreated", false)
+    property bool showUnlinked: NoteStore.setting("graphUnlinked", true)
+    property string groupBy: NoteStore.setting(prefix + "GroupBy", "")     // "" | "folder" | "tag"
+    property var hiddenGroups: ({})     // index -> true: clicked away in the legend
+    property var legend: []             // [{group, name, count}]
+    property int hotGroup: -2           // pointed at in the legend; -2 = none
     property bool compact: false        // smaller controls (right panel)
 
     signal openNote(string path, bool newTab)
@@ -36,8 +43,21 @@ Item {
     function reload() {
         if (!visible) return
         if (local && centerPath === "") { nodes = []; edges = []; canvas.requestPaint(); return }
-        const d = NoteStore.graphData(showUnresolved, local ? centerPath : "", depth)
-        const ns = d.nodes, es = d.edges
+        const d = NoteStore.graphData({ unresolved: showUnresolved, unlinked: showUnlinked, groupBy: groupBy,
+                                        center: local ? centerPath : "", depth: depth,
+                                        query: local ? "" : filter.text })
+        let ns = d.nodes, es = d.edges
+        updateLegend(ns, d.groups)
+        if (Object.keys(hiddenGroups).length > 0) {
+            const at = [], kept = []
+            for (const n of ns) {
+                const show = n.unresolved || !hiddenGroups[n.group] || (local && n.path === centerPath)
+                at.push(show ? kept.length : -1)
+                if (show) kept.push(n)
+            }
+            ns = kept
+            es = es.filter(e => at[e[0]] >= 0 && at[e[1]] >= 0).map(e => [at[e[0]], at[e[1]]])
+        }
         const x = [], y = [], ax = []
         const idx = {}
         for (let i = 0; i < ns.length; ++i) {
@@ -65,6 +85,30 @@ Item {
         alpha = 1
         sim.start()
     }
+
+    readonly property var groupColors: [Theme.blue, Theme.green, Theme.purple, Theme.yellow, Theme.cyan, Theme.red, Theme.orange]
+    function groupColor(g) { return g < 0 ? Theme.muted : g < groupColors.length ? groupColors[g] : Theme.textMuted }
+
+    function updateLegend(ns, names) {
+        hotGroup = -2
+        if (groupBy === "") { legend = []; return }
+        const counts = {}
+        for (const n of ns) if (!n.unresolved) counts[n.group] = (counts[n.group] || 0) + 1
+        const out = []
+        const add = (g, name) => { if (counts[g]) out.push({ group: g, name: name, count: counts[g] }) }
+        for (let g = 0; g < names.length; ++g)
+            add(g, groupBy === "tag" ? "#" + names[g] : names[g] !== "" ? names[g] : qsTr("Notes"))
+        add(names.length, qsTr("Other"))
+        add(-1, qsTr("No tag"))
+        legend = out
+    }
+    function toggleGroup(g) {
+        const h = Object.assign({}, hiddenGroups)
+        if (h[g]) delete h[g]; else h[g] = true
+        hiddenGroups = h
+        reload()
+    }
+    function nextGrouping() { groupBy = groupBy === "" ? "folder" : groupBy === "folder" ? "tag" : "" }
 
     function tick() {
         const n = nodes.length
@@ -108,7 +152,7 @@ Item {
             if (!userMoved) fit()
             for (let i = 0; i < n; ++i) cache[key(nodes[i])] = { x: x[i], y: y[i] }
         }
-        if (fitPending && (alpha < 0.3 || alpha === 0)) { fitPending = false; fit() }
+        if (fitPending && !userMoved && (alpha < 0.3 || alpha === 0)) { fitPending = false; fit() }
     }
 
     function fit() {
@@ -143,8 +187,11 @@ Item {
 
     onVisibleChanged: if (visible) { fitPending = true; userMoved = false; reloadTimer.restart() }
     onCenterPathChanged: if (local) { fitPending = true; userMoved = false; reloadTimer.restart() } else canvas.requestPaint()
-    onDepthChanged: { fitPending = true; reloadTimer.restart() }
-    onShowUnresolvedChanged: reloadTimer.restart()
+    onDepthChanged: { NoteStore.setSetting("graphDepth", depth); userMoved = false; fitPending = true; reloadTimer.restart() }
+    onShowUnresolvedChanged: { NoteStore.setSetting(prefix + "Uncreated", showUnresolved); reloadTimer.restart() }
+    onShowUnlinkedChanged: { NoteStore.setSetting("graphUnlinked", showUnlinked); reloadTimer.restart() }
+    onGroupByChanged: { NoteStore.setSetting(prefix + "GroupBy", groupBy); hiddenGroups = ({}); hotGroup = -2; reloadTimer.restart() }
+    onHotGroupChanged: canvas.requestPaint()
     onWidthChanged: canvas.requestPaint()
     onHeightChanged: canvas.requestPaint()
     Timer { id: reloadTimer; interval: 80; onTriggered: gv.reload() }
@@ -189,11 +236,13 @@ Item {
             for (let i = 0; i < n; ++i) {
                 const node = gv.nodes[i]
                 const current = node.path !== "" && node.path === gv.centerPath
-                let c = node.unresolved ? Theme.muted : Theme.blue
+                const grouped = gv.groupBy !== ""
+                let c = node.unresolved ? Theme.muted : grouped ? gv.groupColor(node.group) : Theme.blue
                 let a = 1
-                if (current) c = Theme.orange
+                if (current && !grouped) c = Theme.orange
+                if (gv.hotGroup > -2 && (node.unresolved || node.group !== gv.hotGroup)) a = 0.2
                 if (h >= 0) {
-                    if (i === h) c = Theme.purple
+                    if (i === h) c = grouped ? Theme.fg : Theme.purple
                     else if (!isNeighbour(i) && !current) a = 0.25
                 }
                 ctx.globalAlpha = a
@@ -202,7 +251,7 @@ Item {
                 ctx.arc(xs[i], ys[i], gv.radius(i), 0, Math.PI * 2)
                 ctx.fill()
                 if (current) {
-                    ctx.strokeStyle = Theme.orange
+                    ctx.strokeStyle = grouped ? Theme.fg : Theme.orange
                     ctx.lineWidth = 2
                     ctx.beginPath()
                     ctx.arc(xs[i], ys[i], gv.radius(i) + 4, 0, Math.PI * 2)
@@ -217,9 +266,10 @@ Item {
             for (let i = 0; i < n; ++i) {
                 const node = gv.nodes[i]
                 const current = node.path !== "" && node.path === gv.centerPath
+                const faded = gv.hotGroup > -2 && (node.unresolved || node.group !== gv.hotGroup)
                 const show = gv.zoom > 1.05 || n <= 30 || i === h || isNeighbour(i) || current || node.degree >= 4
                 if (!show) continue
-                ctx.globalAlpha = h >= 0 && i !== h && !isNeighbour(i) && !current ? 0.25 : 1
+                ctx.globalAlpha = faded || h >= 0 && i !== h && !isNeighbour(i) && !current ? 0.25 : 1
                 ctx.fillStyle = i === h ? Theme.fg : (node.unresolved ? Theme.muted : Theme.fgDim)
                 ctx.fillText(node.name, xs[i], ys[i] + gv.radius(i) + 4)
             }
@@ -298,61 +348,204 @@ Item {
     }
 
     // ------------------------------------------------------------ controls
+    // the whole graph: a filter with the same syntax as the search panel
+    Rectangle {
+        id: filterBox
+        visible: !gv.local
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.margins: 12
+        width: Math.min(300, gv.width - controls.width - 36)
+        height: 36
+        radius: filter.activeFocus ? 12 : 18
+        color: Theme.surface
+        border.width: filter.activeFocus ? 1.5 : 0
+        border.color: Theme.blue
+        Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+        Icon { x: 12; anchors.verticalCenter: parent.verticalCenter; name: "search"; size: 15; color: Theme.muted }
+        TextField {
+            id: filter
+            anchors.fill: parent
+            leftPadding: 36
+            rightPadding: text === "" ? 12 : 34
+            placeholderText: qsTr("Filter notes (tag: path: file: work too)")
+            placeholderTextColor: Theme.muted
+            color: Theme.fg
+            selectionColor: Theme.selectionStrong
+            selectedTextColor: Theme.fg
+            font.pixelSize: 13
+            background: null
+            onTextChanged: { gv.userMoved = false; gv.fitPending = true; filterTimer.restart() }
+            Keys.onEscapePressed: { if (text !== "") text = ""; else gv.forceActiveFocus() }
+            Timer { id: filterTimer; interval: 180; onTriggered: gv.reload() }
+            TextMenuArea {}
+        }
+        IconButton {
+            anchors.right: parent.right
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            visible: filter.text !== ""
+            size: 28
+            iconSize: 12
+            icon: "close"
+            tooltip: qsTr("Clear the filter")
+            onClicked: filter.text = ""
+        }
+    }
+
+    // around one note: how many links away to go
+    Rectangle {
+        visible: gv.local
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: controls.left
+        anchors.margins: gv.compact ? 4 : 12
+        anchors.rightMargin: 6
+        height: 32
+        radius: 16
+        color: Theme.surface
+        Slider {
+            id: depthSlider
+            anchors.left: parent.left
+            anchors.right: depthLabel.left
+            anchors.leftMargin: 8
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            height: 28
+            from: 1; to: 5; stepSize: 1
+            snapMode: Slider.SnapAlways
+            value: gv.depth
+            onMoved: gv.depth = Math.round(value)
+            background: Rectangle {
+                x: depthSlider.leftPadding
+                anchors.verticalCenter: parent.verticalCenter
+                width: depthSlider.availableWidth
+                height: 8
+                radius: 4
+                color: Theme.surfaceHi2
+                Rectangle {
+                    width: depthSlider.visualPosition * (parent.width - 4) + 4
+                    height: parent.height
+                    radius: 4
+                    color: Theme.blue
+                }
+            }
+            // a bar that narrows when pressed, like the Material 3 slider
+            handle: Rectangle {
+                x: depthSlider.leftPadding + depthSlider.visualPosition * (depthSlider.availableWidth - width)
+                anchors.verticalCenter: parent.verticalCenter
+                width: depthSlider.pressed ? 4 : 6
+                height: 22
+                radius: width / 2
+                color: Theme.fg
+                border.width: 0
+            }
+            Tip { visible: depthSlider.hovered && !depthSlider.pressed; text: gv.depth === 1 ? qsTr("Notes 1 link away") : qsTr("Notes up to %1 links away").arg(gv.depth) }
+        }
+        Text {
+            id: depthLabel
+            anchors.right: parent.right
+            anchors.rightMargin: 14
+            anchors.verticalCenter: parent.verticalCenter
+            text: gv.depth
+            color: Theme.fg
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
+        }
+    }
+
     Row {
+        id: controls
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: gv.compact ? 4 : 12
         spacing: 6
 
-        Repeater {
-            model: gv.local ? [1, 2, 3] : []
-            delegate: Rectangle {
-                required property int modelData
-                readonly property bool on: gv.depth === modelData
-                width: 30; height: 30
-                radius: on ? 15 : 9
-                color: on ? Theme.blue : (dm.containsMouse ? Theme.surfaceHi2 : Theme.surface)
-                Behavior on radius { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
-                Text { anchors.centerIn: parent; text: modelData; color: parent.on ? Theme.onAccent : Theme.fgDim; font.pixelSize: 12; font.weight: Font.DemiBold }
-                MouseArea { id: dm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: gv.depth = modelData }
-                Tip { visible: dm.containsMouse; text: qsTr("Show notes up to %1 link(s) away").arg(modelData) }
-            }
+        GraphChip {
+            icon: gv.groupBy === "folder" ? "folder" : gv.groupBy === "tag" ? "tag" : "palette"
+            text: gv.compact ? "" : gv.groupBy === "folder" ? qsTr("By folder") : gv.groupBy === "tag" ? qsTr("By tag") : qsTr("Colours")
+            on: gv.groupBy !== ""
+            tooltip: gv.groupBy === "" ? qsTr("Colour notes by folder") : gv.groupBy === "folder" ? qsTr("Coloured by folder. Click for tags") : qsTr("Coloured by tag. Click to turn off")
+            onClicked: gv.nextGrouping()
         }
-
-        Rectangle {
-            height: 30
-            width: unresRow.implicitWidth + 20
-            radius: gv.showUnresolved ? 15 : 9
-            color: gv.showUnresolved ? Theme.selection : (um.containsMouse ? Theme.surfaceHi2 : Theme.surface)
-            Behavior on radius { NumberAnimation { duration: 200; easing.type: Easing.OutBack } }
-            Row {
-                id: unresRow
-                anchors.centerIn: parent
-                spacing: 6
-                Icon { anchors.verticalCenter: parent.verticalCenter; name: "noteAdd"; size: 14; color: gv.showUnresolved ? Theme.blue : Theme.muted }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: !gv.compact
-                    text: qsTr("Uncreated")
-                    color: gv.showUnresolved ? Theme.fg : Theme.fgDim
-                    font.pixelSize: 12
-                }
-            }
-            MouseArea { id: um; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: gv.showUnresolved = !gv.showUnresolved }
-            Tip { visible: um.containsMouse; text: qsTr("Show links to notes that don't exist yet") }
+        GraphChip {
+            visible: !gv.local
+            icon: "graph"
+            text: gv.compact ? "" : qsTr("Unlinked")
+            on: gv.showUnlinked
+            tooltip: qsTr("Show notes without any links")
+            onClicked: gv.showUnlinked = !gv.showUnlinked
         }
-
-        IconButton {
-            size: 30
-            iconSize: 16
+        GraphChip {
+            icon: "noteAdd"
+            text: gv.compact ? "" : qsTr("Uncreated")
+            on: gv.showUnresolved
+            tooltip: qsTr("Show links to notes that don't exist yet")
+            onClicked: gv.showUnresolved = !gv.showUnresolved
+        }
+        GraphChip {
             icon: "fit"
-            restColor: Theme.surface
             tooltip: qsTr("Fit to view")
             onClicked: { gv.userMoved = false; gv.fit() }
         }
     }
 
+    // what the colours mean; point at one to highlight it, click to hide it
+    Column {
+        anchors.left: parent.left
+        anchors.bottom: countText.top
+        anchors.leftMargin: gv.compact ? 2 : 10
+        anchors.bottomMargin: 6
+        visible: gv.height > 260
+        Repeater {
+            model: gv.legend
+            delegate: Rectangle {
+                id: item
+                required property var modelData
+                readonly property bool off: gv.hiddenGroups[modelData.group] === true
+                width: legendRow.implicitWidth + 16
+                height: gv.compact ? 22 : 26
+                radius: height / 2
+                color: legendMouse.containsMouse ? Theme.surfaceHi : "transparent"
+                opacity: off ? 0.5 : 1
+                Row {
+                    id: legendRow
+                    x: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 8
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 10; height: 10; radius: 5
+                        color: item.off ? "transparent" : gv.groupColor(item.modelData.group)
+                        border.width: 2
+                        border.color: gv.groupColor(item.modelData.group)
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, gv.compact ? 110 : 180)
+                        text: item.modelData.name
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        color: Theme.fgDim
+                        font.pixelSize: gv.compact ? 11 : 12
+                        font.strikeout: item.off
+                    }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: item.modelData.count; color: Theme.muted; font.pixelSize: 11 }
+                }
+                MouseArea {
+                    id: legendMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: gv.toggleGroup(item.modelData.group)
+                    onContainsMouseChanged: gv.hotGroup = containsMouse && !item.off ? item.modelData.group : -2
+                }
+            }
+        }
+    }
+
     Text {
+        id: countText
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: gv.compact ? 6 : 16
@@ -368,7 +561,7 @@ Item {
         wrapMode: Text.Wrap
         visible: gv.nodes.length === 0
         text: gv.local && gv.centerPath === "" ? qsTr("Open a note to see its neighbourhood.")
-                                               : qsTr("No notes to show yet.")
+                                               : filter.text !== "" ? qsTr("No notes match the filter.") : qsTr("No notes to show yet.")
         color: Theme.muted
         font.pixelSize: 13
     }

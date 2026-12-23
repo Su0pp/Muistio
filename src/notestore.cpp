@@ -1011,6 +1011,100 @@ bool NoteStore::setTaskDone(const QString &path, int ordinal, const QString &tex
     return true;
 }
 
+QStringList NoteStore::noteSection(const QString &text, const QString &heading, bool *found)
+{
+    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```+|~~~+)"));
+    static const QRegularExpression headingRe(QStringLiteral("^ {0,3}(#{1,6})\\s+(.*?)\\s*#*\\s*$"));
+    QStringList body = text.split(QLatin1Char('\n'));
+    if (found)
+        *found = true;
+    // drop front matter
+    if (!body.isEmpty() && body.first().trimmed() == QLatin1String("---"))
+        for (int j = 1; j < body.size(); ++j)
+            if (body[j].trimmed() == QLatin1String("---") || body[j].trimmed() == QLatin1String("...")) {
+                body = body.mid(j + 1);
+                break;
+            }
+    // just one section: from its heading to the next heading of the same or a higher level
+    if (!heading.isEmpty()) {
+        int from = -1, level = 0, to = body.size();
+        bool fence = false;
+        for (int j = 0; j < body.size(); ++j) {
+            if (fenceRe.match(body[j]).hasMatch()) {
+                fence = !fence;
+                continue;
+            }
+            const auto hm = fence ? QRegularExpressionMatch() : headingRe.match(body[j]);
+            if (!hm.hasMatch())
+                continue;
+            if (from < 0 && hm.captured(2).compare(heading, Qt::CaseInsensitive) == 0) {
+                from = j + 1; // the heading itself goes in the card's title
+                level = hm.captured(1).size();
+            } else if (from >= 0 && hm.captured(1).size() <= level) {
+                to = j;
+                break;
+            }
+        }
+        if (from >= 0)
+            body = body.mid(from, to - from);
+        else if (found)
+            *found = false;
+    }
+    while (!body.isEmpty() && body.first().trimmed().isEmpty())
+        body.removeFirst();
+    while (!body.isEmpty() && body.last().trimmed().isEmpty())
+        body.removeLast();
+    return body;
+}
+
+QVariantMap NoteStore::linkPreview(const QString &link, const QString &fromPath) const
+{
+    QString path, heading;
+    if (link.startsWith(QLatin1String("wiki:"))) {
+        const QString full = QUrl::fromPercentEncoding(link.mid(5).toUtf8());
+        const QString target = full.section(QLatin1Char('#'), 0, 0).trimmed();
+        heading = full.section(QLatin1Char('#'), 1).trimmed();
+        path = target.isEmpty() ? fromPath : resolveWikiLink(target, fromPath); // [[#Heading]]: this note
+    } else {
+        static const QRegularExpression schemeRe(QStringLiteral("^[a-zA-Z][a-zA-Z0-9+.-]*:"));
+        if (link.isEmpty() || schemeRe.match(link).hasMatch())
+            return {};
+        path = resolveRelative(link, fromPath);
+        heading = QUrl::fromPercentEncoding(link.section(QLatin1Char('#'), 1).toUtf8());
+    }
+    const QString suffix = QFileInfo(path).suffix().toLower();
+    if (path.isEmpty() || (suffix != QLatin1String("md") && suffix != QLatin1String("markdown")))
+        return {};
+    QString text;
+    const auto it = m_notes.constFind(path);
+    if (it != m_notes.constEnd()) {
+        text = it->text;
+    } else {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+            return {};
+        text = QString::fromUtf8(f.readAll());
+    }
+    bool found = true;
+    QStringList body = noteSection(text, heading, &found);
+    const QString name = QFileInfo(path).completeBaseName();
+    // the card already has the name at the top
+    if (!body.isEmpty() && body.first().startsWith(QLatin1String("# "))
+        && body.first().mid(2).trimmed().compare(name, Qt::CaseInsensitive) == 0) {
+        body.removeFirst();
+        while (!body.isEmpty() && body.first().trimmed().isEmpty())
+            body.removeFirst();
+    }
+    // plenty for a preview, and quick to lay out however long the note is
+    constexpr int maxLines = 150;
+    const bool more = body.size() > maxLines;
+    if (more)
+        body = body.mid(0, maxLines);
+    return {{"path", path}, {"title", heading.isEmpty() || !found ? name : name + QStringLiteral(" › ") + heading},
+            {"folder", insideRoot(path) ? relativeFolder(path) : folderLabel(path)},
+            {"text", body.join(QLatin1Char('\n'))}, {"more", more}};
+}
+
 QString NoteStore::linkAt(const QString &text, int pos) const
 {
     static const QRegularExpression wikiRe(QStringLiteral("!?\\[\\[([^\\[\\]|\\n]+?)(?:\\|[^\\]\\n]*)?\\]\\]"));
@@ -2192,8 +2286,65 @@ QString NoteStore::adjacentDailyNote(const QString &path, int direction) const
 
 // ---------------------------------------------------------------- graph
 
-QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, int depth) const
+QVariantMap NoteStore::graphData(const QVariantMap &options) const
 {
+    const bool includeUnresolved = options.value(QStringLiteral("unresolved")).toBool();
+    const bool includeUnlinked = options.value(QStringLiteral("unlinked"), true).toBool();
+    const QString center = options.value(QStringLiteral("center")).toString();
+    const int depth = options.value(QStringLiteral("depth"), 1).toInt();
+    const Search::Query query = Search::parse(options.value(QStringLiteral("query")).toString(), Search::Options());
+    const bool byTag = options.value(QStringLiteral("groupBy")).toString() == QLatin1String("tag");
+    const bool byFolder = options.value(QStringLiteral("groupBy")).toString() == QLatin1String("folder");
+
+    // the groups a note is in: its top folder, or the top level of each of its tags
+    const auto groupKeys = [&](const NoteInfo &n) {
+        QStringList keys;
+        if (byFolder) {
+            keys << relativeFolder(n.path).section(QLatin1Char('/'), 0, 0);
+        } else if (byTag) {
+            for (const QString &t : n.tags) {
+                const QString top = t.section(QLatin1Char('/'), 0, 0);
+                if (!keys.contains(top, Qt::CaseInsensitive))
+                    keys << top;
+            }
+        }
+        return keys;
+    };
+    // the biggest groups over all notes, whatever is shown, so colours stay the same
+    constexpr int maxGroups = 7;
+    QHash<QString, int> groupIndex; // lowercase key -> index
+    QVariantList groups;
+    if (byTag || byFolder) {
+        QMap<QString, QPair<QString, int>> counts; // lowercase key -> (name, notes)
+        for (const NoteInfo &n : m_notes) {
+            if (inTemplates(n.path))
+                continue;
+            const QStringList keys = groupKeys(n);
+            for (const QString &k : keys) {
+                auto &c = counts[k.toLower()];
+                if (c.first.isEmpty())
+                    c.first = k;
+                ++c.second;
+            }
+        }
+        QStringList order = counts.keys();
+        std::stable_sort(order.begin(), order.end(),
+                         [&](const QString &a, const QString &b) { return counts[a].second > counts[b].second; });
+        for (const QString &k : std::as_const(order)) {
+            if (groups.size() == maxGroups)
+                break;
+            groupIndex.insert(k, int(groups.size()));
+            groups << counts[k].first;
+        }
+    }
+    const auto groupOf = [&](const NoteInfo &n) {
+        const QStringList keys = groupKeys(n);
+        for (const QString &k : keys)
+            if (groupIndex.contains(k.toLower()))
+                return groupIndex.value(k.toLower());
+        return keys.isEmpty() ? -1 : int(groups.size());
+    };
+
     QHash<QString, int> index;
     QVariantList nodes;
     QVector<QPair<int, int>> edges;
@@ -2206,7 +2357,7 @@ QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, 
             return *it;
         const int id = nodes.size();
         index.insert(key, id);
-        nodes << QVariantMap{{"path", path}, {"name", name}, {"unresolved", unresolved},
+        nodes << QVariantMap{{"path", path}, {"name", name}, {"unresolved", unresolved}, {"group", -1},
                              {"folder", path.isEmpty() ? QString() : relativeFolder(path)}};
         degree << 0;
         return id;
@@ -2215,10 +2366,22 @@ QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, 
     QStringList paths = m_notes.keys();
     // templates link to placeholders, not notes
     paths.erase(std::remove_if(paths.begin(), paths.end(),
-                               [&](const QString &p) { return p != center && inTemplates(p); }), paths.end());
+                               [&](const QString &p) {
+        if (p == center)
+            return false;
+        const NoteInfo &n = *m_notes.constFind(p);
+        return inTemplates(p) || !Search::passesFilters(query, n.name, relativeFolder(p), n.tags)
+            || (query.hasText() && !n.name.contains(query.text, Qt::CaseInsensitive));
+    }), paths.end());
     std::sort(paths.begin(), paths.end());
     for (const QString &p : std::as_const(paths))
         nodeFor(p, p, m_notes.value(p).name, false);
+    if (byTag || byFolder)
+        for (int i = 0; i < paths.size(); ++i) {
+            QVariantMap m = nodes[i].toMap();
+            m.insert(QStringLiteral("group"), groupOf(m_notes[paths[i]]));
+            nodes[i] = m;
+        }
     for (const QString &p : std::as_const(paths)) {
         const NoteInfo &n = m_notes[p];
         const int a = index.value(p);
@@ -2273,7 +2436,7 @@ QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, 
     QVector<int> remap(nodes.size(), -1);
     QVariantList outNodes, outEdges;
     for (int i = 0; i < nodes.size(); ++i) {
-        if (!keep[i])
+        if (!keep[i] || (!includeUnlinked && center.isEmpty() && degree[i] == 0))
             continue;
         remap[i] = outNodes.size();
         QVariantMap m = nodes[i].toMap();
@@ -2283,7 +2446,7 @@ QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, 
     for (const auto &e : std::as_const(edges))
         if (remap[e.first] >= 0 && remap[e.second] >= 0)
             outEdges << QVariant(QVariantList{remap[e.first], remap[e.second]});
-    return {{"nodes", outNodes}, {"edges", outEdges}};
+    return {{"nodes", outNodes}, {"edges", outEdges}, {"groups", groups}};
 }
 
 // ---------------------------------------------------------------- attachments

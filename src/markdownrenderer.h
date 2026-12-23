@@ -19,6 +19,8 @@ class MarkdownRenderer : public QObject
     Q_PROPERTY(int baseFontSize READ baseFontSize WRITE setBaseFontSize NOTIFY baseFontSizeChanged)
     Q_PROPERTY(qreal contentWidth READ contentWidth WRITE setContentWidth NOTIFY contentWidthChanged)
     Q_PROPERTY(QStringList folded READ folded WRITE setFolded NOTIFY foldedChanged)
+    // off in the link preview, where nothing folds
+    Q_PROPERTY(bool foldArrows MEMBER m_foldArrows)
     Q_PROPERTY(bool strictLineBreaks READ strictLineBreaks WRITE setStrictLineBreaks NOTIFY strictLineBreaksChanged)
 
 public:
@@ -93,6 +95,7 @@ private:
     QTimer m_timer;
     QStringList m_folded;
     bool m_strict = false;
+    bool m_foldArrows = true;
     mutable QVariantList m_quoteRanges;
     mutable QVariantList m_embedRanges;
     QStringList m_headingKeys;

@@ -803,6 +803,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ThinScrollBar {}
 
+        onContentYChanged: LinkHover.dismiss()
+
         function ensureVisible(r) {
             const margin = 24
             const top = area.y + r.y - margin
@@ -1077,6 +1079,24 @@ Item {
             }
 
             // live preview: a plain click on a rendered link follows it
+            HoverHandler {
+                onPointChanged: {
+                    const p = point.position
+                    if (!hovered || LinkHover.covered(area, p)) return
+                    const pos = area.positionAt(p.x, p.y)
+                    const r = area.positionToRectangle(pos)
+                    // an embedded note or image has its own card over the line
+                    if (ed.mode === "live") {
+                        const blk = hl.blockAt(pos)
+                        if (ed.decos.some(d => (d.type === "embed" || d.type === "image") && d.block === blk)) return
+                    }
+                    // positionAt gives the nearest text; the pointer has to be on it
+                    if (p.y < r.y || p.y > r.y + r.height || Math.abs(p.x - r.x) > Prefs.fontSize) { LinkHover.leave(); return }
+                    LinkHover.track(area, r, NoteStore.linkAt(area.text, pos), ed.path, point.modifiers)
+                }
+                onHoveredChanged: if (!hovered) LinkHover.leave()
+            }
+
             TapHandler {
                 id: liveTap
                 enabled: ed.mode === "live"
@@ -1085,6 +1105,7 @@ Item {
                 gesturePolicy: TapHandler.DragThreshold
                 onPressedChanged: {
                     if (!pressed) return
+                    LinkHover.dismiss()
                     ed.pendingLink = ""
                     const p = liveTap.point.position
                     const pos = area.positionAt(p.x, p.y)
@@ -1128,6 +1149,7 @@ Item {
             }
 
             onTextChanged: {
+                LinkHover.dismiss()
                 if (ed.loading) return
                 if (activeFocus) Qt.callLater(ed.updateAutocomplete)
                 // Qt also reports formatting-only changes; only real edits count
@@ -1149,6 +1171,7 @@ Item {
                 anchors.fill: parent
                 acceptedButtons: Qt.RightButton
                 onPressed: (mouse) => {
+                    LinkHover.dismiss()
                     area.forceActiveFocus()
                     const pos = area.positionAt(mouse.x, mouse.y)
                     editorMenu.spell = hl.misspelledAt(pos)

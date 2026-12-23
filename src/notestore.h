@@ -87,6 +87,10 @@ public:
     // ticks or unticks a task from outside the note; `text` guards against the
     // note having changed since the list was made
     Q_INVOKABLE bool setTaskDone(const QString &path, int ordinal, const QString &text, bool done);
+    // what a link to a note leads to: {path, title, folder, text, more}; empty for other links
+    Q_INVOKABLE QVariantMap linkPreview(const QString &link, const QString &fromPath) const;
+    // a note's lines without front matter, or just the ones under a heading
+    static QStringList noteSection(const QString &text, const QString &heading, bool *found);
     Q_INVOKABLE QString linkAt(const QString &text, int pos) const;
     Q_INVOKABLE bool isInside(const QString &path) const { return insideRoot(path); }
     // files opened from outside the notes folder (file manager, command line)
@@ -160,7 +164,11 @@ public:
     Q_INVOKABLE bool isDailyNote(const QString &path) const;
 
     // graph: {nodes:[{path,name,degree,unresolved}], edges:[[a,b],...]}
-    Q_INVOKABLE QVariantMap graphData(bool includeUnresolved, const QString &center = {}, int depth = 1) const;
+    // Options: unresolved, unlinked (bool), query (search filters or part of a name),
+    // center + depth (local graph), groupBy ("folder" | "tag").
+    // Each node's `group` is an index into `groups`, whose order is the same in every
+    // graph; groups.size() means some other group, -1 none.
+    Q_INVOKABLE QVariantMap graphData(const QVariantMap &options) const;
 
     // attachments
     Q_INVOKABLE QString attachmentFolder() const;

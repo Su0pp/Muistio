@@ -34,6 +34,12 @@ Item {
 
         HoverHandler {
             cursorShape: text.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.IBeamCursor
+            onPointChanged: {
+                const p = point.position
+                if (!hovered || LinkHover.covered(text, p)) return
+                LinkHover.track(text, text.positionToRectangle(text.positionAt(p.x, p.y)), text.hoveredLink, card.notePath, point.modifiers)
+            }
+            onHoveredChanged: if (!hovered) LinkHover.leave()
         }
         TapHandler {
             onTapped: if (text.hoveredLink === "") card.clicked()

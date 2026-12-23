@@ -72,6 +72,7 @@ Item {
         contentHeight: view.y + view.height + Math.max(80, height * 0.3)
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
+        onContentYChanged: LinkHover.dismiss()
         ScrollBar.vertical: ThinScrollBar {}
 
         TextEdit {
@@ -92,6 +93,7 @@ Item {
 
             Keys.onPressed: (event) => { if (pv.keyHandler) pv.keyHandler(event) }
             onLinkActivated: (link) => {
+                LinkHover.dismiss()
                 if (link.startsWith("fold:")) pv.toggleFold(renderer.foldKey(parseInt(link.substring(5))))
                 else pv.linkActivated(link)
             }
@@ -100,6 +102,12 @@ Item {
                 id: hover
                 cursorShape: view.hoveredLink !== "" || pv.overCheckbox(hover.point.position)
                              ? Qt.PointingHandCursor : Qt.IBeamCursor
+                onPointChanged: {
+                    const p = point.position
+                    if (!hovered || LinkHover.covered(view, p)) return
+                    LinkHover.track(view, view.positionToRectangle(view.positionAt(p.x, p.y)), view.hoveredLink, pv.notePath, point.modifiers)
+                }
+                onHoveredChanged: if (!hovered) LinkHover.leave()
             }
 
             // tick checkboxes in the rendered view

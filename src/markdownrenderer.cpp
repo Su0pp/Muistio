@@ -464,7 +464,6 @@ QStringList MarkdownRenderer::expandEmbeds(const QStringList &lines) const
     static const QRegularExpression lineRe(
         QStringLiteral("^\\s*!\\[\\[([^\\]|#\\n]+)(#[^\\]|\\n]*)?(?:\\|[^\\]\\n]*)?\\]\\]\\s*$"));
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```+|~~~+)"));
-    static const QRegularExpression headingRe(QStringLiteral("^ {0,3}(#{1,6})\\s+(.*?)\\s*#*\\s*$"));
     if (!s_store)
         return lines;
     QStringList out;
@@ -485,44 +484,12 @@ QStringList MarkdownRenderer::expandEmbeds(const QStringList &lines) const
             out << line; // missing note: stays a (dimmed) link
             continue;
         }
-        QStringList body = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
-        // drop front matter
-        if (!body.isEmpty() && body.first().trimmed() == QLatin1String("---"))
-            for (int j = 1; j < body.size(); ++j)
-                if (body[j].trimmed() == QLatin1String("---") || body[j].trimmed() == QLatin1String("...")) {
-                    body = body.mid(j + 1);
-                    break;
-                }
-        // just one section: from its heading to the next heading of the same or a higher level
-        if (!heading.isEmpty()) {
-            int from = -1, level = 0, to = body.size();
-            bool fence = false;
-            for (int j = 0; j < body.size(); ++j) {
-                if (fenceRe.match(body[j]).hasMatch()) {
-                    fence = !fence;
-                    continue;
-                }
-                const auto hm = fence ? QRegularExpressionMatch() : headingRe.match(body[j]);
-                if (!hm.hasMatch())
-                    continue;
-                if (from < 0 && hm.captured(2).compare(heading, Qt::CaseInsensitive) == 0) {
-                    from = j + 1; // the heading itself is in the card's title
-                    level = hm.captured(1).size();
-                } else if (from >= 0 && hm.captured(1).size() <= level) {
-                    to = j;
-                    break;
-                }
-            }
-            if (from < 0) {
-                out << line; // no such heading
-                continue;
-            }
-            body = body.mid(from, to - from);
+        bool found = true;
+        const QStringList body = NoteStore::noteSection(QString::fromUtf8(f.readAll()), heading, &found);
+        if (!found) {
+            out << line; // no such heading
+            continue;
         }
-        while (!body.isEmpty() && body.first().trimmed().isEmpty())
-            body.removeFirst();
-        while (!body.isEmpty() && body.last().trimmed().isEmpty())
-            body.removeLast();
 
         const QString title = heading.isEmpty() ? QFileInfo(path).completeBaseName()
                                                 : QFileInfo(path).completeBaseName() + QStringLiteral(" › ") + heading;
@@ -1179,7 +1146,7 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         if (z + 1 < t.size() && t.at(z + 1) == QLatin1Char(' '))
             c.setPosition(b.position() + z + 2, QTextCursor::KeepAnchor);
         c.removeSelectedText();
-        if (m_export)
+        if (m_export || !m_foldArrows)
             continue; // no fold arrows on paper
         QTextImageFormat chev;
         chev.setName(chevronUrl(folded));
