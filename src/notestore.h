@@ -22,6 +22,8 @@ class NoteStore : public QAbstractListModel
     Q_PROPERTY(int noteCount READ noteCount NOTIFY noteCountChanged)
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
     Q_PROPERTY(QVariantList pinned READ pinned NOTIFY pinnedChanged)
+    // "name", "edited" or "created"; with "Reversed" for Z to A or oldest first
+    Q_PROPERTY(QString sortOrder READ sortOrder WRITE setSortOrder NOTIFY sortOrderChanged)
     Q_PROPERTY(QString dailyFolder READ dailyFolder NOTIFY dailyFolderChanged)
 
 public:
@@ -47,6 +49,8 @@ public:
     int noteCount() const { return m_noteCount; }
     QString filter() const { return m_filter; }
     void setFilter(const QString &filter);
+    QString sortOrder() const { return m_sortOrder; }
+    void setSortOrder(const QString &order);
 
     Q_INVOKABLE QString readNote(const QString &path);
     Q_INVOKABLE bool writeNote(const QString &path, const QString &text);
@@ -58,6 +62,15 @@ public:
     // every folder in the notes folder (the notes folder itself first)
     Q_INVOKABLE QStringList allFolders() const;
     Q_INVOKABLE bool trash(const QString &path);
+    // what's in the trash from the notes folder, newest first:
+    // [{id, name, path, folder, kind: note|folder|image|file, file, deleted (ms), notes}]
+    Q_INVOKABLE QVariantList trashItems() const;
+    // a trashed note's text, or the names in a trashed folder
+    Q_INVOKABLE QString trashText(const QString &id) const;
+    // back to where it was; returns its path
+    Q_INVOKABLE QString restoreFromTrash(const QString &id);
+    // for good, with their history; returns how many went
+    Q_INVOKABLE int deleteFromTrash(const QStringList &ids);
 
     Q_INVOKABLE void toggleExpanded(const QString &path);
     Q_INVOKABLE void expandTo(const QString &path);
@@ -192,6 +205,8 @@ signals:
     void indexChanged();
     void pinnedChanged();
     void dailyFolderChanged();
+    void sortOrderChanged();
+    void trashed(const QString &id, const QString &name);
     void aboutToModifyFiles();
 
 private:
@@ -264,6 +279,15 @@ private:
     QSet<QString> m_external;
     QStringList m_pendingOpens;
     int m_newCursor = -1;
+    QString m_sortOrder;
+    // Saving replaces the file, which resets the file system's creation date,
+    // so when each note was made is kept here: path -> ms
+    QHash<QString, qint64> m_created;
+    bool m_createdDirty = false;
+    static QString createdFile();
+    void loadCreated();
+    void saveCreated();
+    void setCreated(const QString &path, qint64 ms);
     bool writeNew(const QString &path, const QString &text, int cursor);
     static QString fileNameFor(const QString &title);
     void moveTemplateSettings(const QString &source, const QString &target);

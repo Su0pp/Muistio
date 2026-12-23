@@ -89,6 +89,9 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   with a Tags view listing every tag and how many notes use it.
 - **Outline** of the current note's headings; click to jump.
 - **Daily notes** with a calendar that marks the days that have one.
+- **Sorting**: list notes by name, when you last edited them or when you made them, in either order.
+- **Trash**: see what you've deleted, read it and put it back, or delete it for good. It's the desktop's
+  own trash, so notes deleted in a file manager are there too.
 - **Templates**: start a note from one (Ctrl+Alt+N), insert one into the open note, or have every new
   daily note begin as a copy of one. Dates, times and titles are filled in for you.
 - **From the command line**: `muistio --today` and `muistio --new "Title"`, for keybinds.
@@ -118,7 +121,7 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 
 | Reading view with the outline | Graph view |
 |---|---|
-| ![Reading view of a task list with the outline panel](docs/outline.png) | ![Graph view of notes and links](docs/graph.png) |
+| ![Reading view of a task list with the outline panel](docs/outline.png) | ![Graph view with notes coloured by folder and a legend](docs/graph.png) |
 
 | Wallpaper colours | Settings |
 |---|---|
@@ -205,6 +208,7 @@ picks up the changes.
 | `~/Notes/Attachments` | Pasted and dropped files (changeable) |
 | `~/.config/Muistio/Muistio.conf` | Settings, open tabs, pins, folds |
 | `~/.config/Muistio/dictionary.txt` | Words you've added to the dictionary, one per line |
+| `~/.local/share/Muistio/created.json` | When each note was created (file dates don't survive saving) |
 | `~/.local/share/Muistio/history` | Note history (plain `.md` copies, one folder per note) |
 
 ### Templates
@@ -327,6 +331,7 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 | Path | What |
 |---|---|
 | `src/templates.*` | Filling in template placeholders |
+| `src/trash.*` | Listing, restoring and deleting what's in the trash |
 | `src/texttools.*` | List and table editing, web page to Markdown conversion for pasting |
 | `src/notestore.*` | The notes folder: tree, file operations, index, links, tags, search, daily notes, settings |
 | `src/markdownhighlighter.*` | Editor highlighting, live preview and heading folding |

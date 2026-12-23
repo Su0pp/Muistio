@@ -290,7 +290,7 @@ ApplicationWindow {
         confirm.title = dir ? qsTr("Move folder to trash?") : qsTr("Move note to trash?")
         confirm.message = dir
             ? qsTr("“%1” and everything inside it will be moved to the trash.").arg(NoteStore.baseName(p))
-            : qsTr("“%1” will be moved to the trash. You can restore it from there.").arg(NoteStore.baseName(p))
+            : qsTr("“%1” will be moved to the trash. You can put it back from there.").arg(NoteStore.baseName(p))
         confirm.open()
     }
 
@@ -312,6 +312,7 @@ ApplicationWindow {
         onRequestCheatsheet: cheatsheet.open()
         onRequestSettings: settings.open()
         onRequestTasks: win.openTasks()
+        onRequestTrash: trashDialog.open()
         onRequestMove: (path) => movePicker.openFor(path)
         onOpenMatch: (path, start, length) => {
             win.openNote(path)
@@ -476,6 +477,11 @@ ApplicationWindow {
         onRestored: snack.show(qsTr("Restored the earlier version. The text from before is in history too."))
     }
 
+    TrashDialog {
+        id: trashDialog
+        onRestored: (path) => { sidebar.reveal(path); sidebar.selectedPath = path }
+    }
+
     TemplatePicker {
         id: templatePicker
         onNewChosen: (template, title, where) => {
@@ -585,6 +591,10 @@ ApplicationWindow {
             { title: qsTr("Split view"), icon: "split", shortcut: "Ctrl+Shift+E", available: () => editor.path !== "", run: () => editor.setMode("split") },
             { title: qsTr("Pin or unpin this note"), icon: "pin", shortcut: "", available: () => editor.path !== "", run: () => NoteStore.togglePin(editor.path) },
             { title: qsTr("Rename this note"), icon: "pencil", shortcut: "F2", available: () => editor.path !== "", run: () => editor.focusTitle() },
+            { title: qsTr("Open the trash"), icon: "trash", run: () => trashDialog.open() },
+            { title: qsTr("Sort notes by name"), icon: "files", available: () => NoteStore.sortOrder !== "name", run: () => NoteStore.sortOrder = "name" },
+            { title: qsTr("Sort notes by last edited"), icon: "files", available: () => NoteStore.sortOrder !== "edited", run: () => NoteStore.sortOrder = "edited" },
+            { title: qsTr("Sort notes by created"), icon: "files", available: () => NoteStore.sortOrder !== "created", run: () => NoteStore.sortOrder = "created" },
             { title: qsTr("Move this note to trash"), icon: "trash", shortcut: "", available: () => editor.path !== "", run: () => win.askDelete(editor.path) },
             { title: qsTr("Copy link to this note"), icon: "link", shortcut: "", available: () => editor.path !== "", run: () => { editor.copyToClipboard("[[" + NoteStore.baseName(editor.path) + "]]"); snack.show(qsTr("Link copied")) } },
             { title: qsTr("Reveal this note in the sidebar"), icon: "files", shortcut: "", available: () => editor.path !== "", run: () => { win.sidebarShown = true; sidebar.view = "files"; sidebar.selectedPath = editor.path; sidebar.reveal(editor.path) } },
@@ -632,6 +642,15 @@ ApplicationWindow {
     Connections {
         target: NoteStore
         function onErrorOccurred(message) { snack.show(message) }
+        function onTrashed(id, name) {
+            snack.show(qsTr("Moved “%1” to the trash").arg(name), qsTr("Undo"), () => {
+                const p = NoteStore.restoreFromTrash(id)
+                if (p === "") return
+                sidebar.reveal(p)
+                sidebar.selectedPath = p
+                if (!NoteStore.isDir(p)) win.openNote(p, win.tabs.length > 0)
+            })
+        }
         function onPathRemoved(p) {
             for (let i = win.tabs.length - 1; i >= 0; --i) {
                 const t = win.tabs[i]

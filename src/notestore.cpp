@@ -1,6 +1,7 @@
 #include "notestore.h"
 #include "search.h"
 #include "templates.h"
+#include "trash.h"
 
 #include <QCollator>
 #include <QDate>
@@ -16,7 +17,10 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSaveFile>
+#include <QStandardPaths>
 #include <QRegularExpression>
 #include <QUrl>
 #include <algorithm>
@@ -37,6 +41,8 @@ NoteStore::NoteStore(QObject *parent)
         });
 
     loadExpanded();
+    loadCreated();
+    m_sortOrder = m_settings.value(QStringLiteral("sortOrder"), QStringLiteral("name")).toString();
 
     m_rebuildTimer.setSingleShot(true);
     m_rebuildTimer.setInterval(150);
@@ -48,6 +54,7 @@ NoteStore::NoteStore(QObject *parent)
     m_indexSignal.setInterval(200);
     connect(&m_indexSignal, &QTimer::timeout, this, &NoteStore::indexChanged);
     connect(this, &NoteStore::indexChanged, this, [this] {
+        saveCreated();
         if (!m_nodes.isEmpty()) // checklist progress in the sidebar
             emit dataChanged(index(0), index(int(m_nodes.size()) - 1), {TasksDoneRole, TasksTotalRole});
     });
@@ -112,6 +119,56 @@ void NoteStore::setFilter(const QString &filter)
     emit filterChanged();
 }
 
+void NoteStore::setSortOrder(const QString &order)
+{
+    if (order == m_sortOrder)
+        return;
+    m_sortOrder = order;
+    m_settings.setValue(QStringLiteral("sortOrder"), order);
+    rebuild();
+    emit sortOrderChanged();
+}
+
+// ---------------------------------------------------------------- creation dates
+
+QString NoteStore::createdFile()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Muistio/created.json");
+}
+
+void NoteStore::loadCreated()
+{
+    QFile f(createdFile());
+    if (!f.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    for (auto it = o.begin(); it != o.end(); ++it)
+        m_created.insert(it.key(), qint64(it.value().toDouble()));
+}
+
+void NoteStore::saveCreated()
+{
+    if (!m_createdDirty)
+        return;
+    QJsonObject o;
+    for (auto it = m_created.cbegin(); it != m_created.cend(); ++it)
+        o.insert(it.key(), double(it.value()));
+    QDir().mkpath(QFileInfo(createdFile()).absolutePath());
+    QSaveFile f(createdFile());
+    if (f.open(QIODevice::WriteOnly)) {
+        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+        if (f.commit())
+            m_createdDirty = false;
+    }
+}
+
+void NoteStore::setCreated(const QString &path, qint64 ms)
+{
+    m_created.insert(path, ms);
+    m_createdDirty = true;
+    m_indexSignal.start(); // saved with the next index update
+}
+
 // ---------------------------------------------------------------- tree
 
 bool NoteStore::isNoteFile(const QFileInfo &fi) const
@@ -164,8 +221,23 @@ bool NoteStore::walk(const QString &dirPath, int depth, QVector<Node> &out) cons
     std::sort(dirs.begin(), dirs.end(), [&](const QFileInfo &a, const QFileInfo &b) {
         return col.compare(a.fileName(), b.fileName()) < 0;
     });
+    const bool byEdited = m_sortOrder.startsWith(QLatin1String("edited"));
+    const bool byCreated = m_sortOrder.startsWith(QLatin1String("created"));
+    const bool reversed = m_sortOrder.endsWith(QLatin1String("Reversed"));
+    const auto timeOf = [&](const QFileInfo &fi) {
+        if (byCreated)
+            return m_created.value(fi.absoluteFilePath());
+        const auto it = m_notes.constFind(fi.absoluteFilePath());
+        return it != m_notes.constEnd() ? it->mtime : fi.lastModified().toMSecsSinceEpoch();
+    };
     std::sort(files.begin(), files.end(), [&](const QFileInfo &a, const QFileInfo &b) {
-        return col.compare(a.completeBaseName(), b.completeBaseName()) < 0;
+        if (byEdited || byCreated) {
+            const qint64 ta = timeOf(a), tb = timeOf(b);
+            if (ta != tb)
+                return reversed ? ta < tb : ta > tb;
+        }
+        const int c = col.compare(a.completeBaseName(), b.completeBaseName());
+        return reversed && !byEdited && !byCreated ? c > 0 : c < 0;
     });
 
     const bool filtering = !m_filter.isEmpty();
@@ -255,6 +327,15 @@ void NoteStore::refreshWatches()
             m_nameIndex[fi.completeBaseName().toLower()].append(fp);
             seen.insert(fp);
             const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+            if (!m_created.contains(fp)) {
+                // first time seeing this note: the earliest sign of it
+                qint64 made = mtime;
+                const QDateTime birth = fi.birthTime();
+                if (birth.isValid())
+                    made = qMin(made, birth.toMSecsSinceEpoch());
+                const qint64 oldest = m_history.oldest(fp);
+                setCreated(fp, oldest > 0 ? qMin(made, oldest) : made);
+            }
             const auto ex = m_notes.constFind(fp);
             if (ex == m_notes.constEnd() || ex->mtime != mtime) {
                 indexFile(fp, mtime, readFile(fp));
@@ -463,6 +544,7 @@ QString NoteStore::createNote(const QString &where)
     }
     f.close();
     m_lastKnown.insert(path, QString());
+    setCreated(path, QDateTime::currentMSecsSinceEpoch());
     expandTo(path);
     rebuild();
     return path;
@@ -611,9 +693,12 @@ QString NoteStore::relocate(const QString &source, const QString &target, bool e
         m_expanded.insert(d);
     saveExpanded();
 
-    for (auto it = moves.cbegin(); it != moves.cend(); ++it)
+    for (auto it = moves.cbegin(); it != moves.cend(); ++it) {
         if (m_lastKnown.contains(it.key()))
             m_lastKnown.insert(it.value(), m_lastKnown.take(it.key()));
+        if (m_created.contains(it.key()))
+            setCreated(it.value(), m_created.take(it.key()));
+    }
     if (external) {
         m_external.remove(source);
         m_external.insert(target);
@@ -638,7 +723,9 @@ bool NoteStore::trash(const QString &path)
     if (!insideRoot(path) || QDir::cleanPath(path) == m_root)
         return false;
     const QString name = QFileInfo(path).fileName();
-    if (!QFile::moveToTrash(path)) {
+    emit aboutToModifyFiles(); // the trashed note should have the latest text
+    const QString id = Trash::put(path);
+    if (id.isEmpty()) {
         emit errorOccurred(tr("Couldn't move “%1” to the trash").arg(name));
         return false;
     }
@@ -654,7 +741,113 @@ bool NoteStore::trash(const QString &path)
     removePinned(path);
     emit pathRemoved(path);
     rebuild();
+    emit trashed(id, QFileInfo(name).suffix().compare(QLatin1String("md"), Qt::CaseInsensitive) == 0
+                         ? QFileInfo(name).completeBaseName() : name);
     return true;
+}
+
+static bool isNoteName(const QString &name)
+{
+    return name.endsWith(QLatin1String(".md"), Qt::CaseInsensitive)
+        || name.endsWith(QLatin1String(".markdown"), Qt::CaseInsensitive);
+}
+
+QVariantList NoteStore::trashItems() const
+{
+    static const QStringList images{QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("gif"),
+                                    QStringLiteral("webp"), QStringLiteral("svg"), QStringLiteral("bmp"), QStringLiteral("avif")};
+    QVariantList out;
+    const QVector<Trash::Item> items = Trash::list(m_root);
+    for (const Trash::Item &t : items) {
+        const QFileInfo was(t.original);
+        const bool note = isNoteName(was.fileName());
+        QString kind = note ? QStringLiteral("note")
+                            : images.contains(was.suffix().toLower()) ? QStringLiteral("image") : QStringLiteral("file");
+        int notes = note ? 1 : 0;
+        if (QFileInfo(t.file).isDir()) {
+            kind = QStringLiteral("folder");
+            notes = 0;
+            QDirIterator it(t.file, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext())
+                notes += isNoteName(it.next()) ? 1 : 0;
+        }
+        out << QVariantMap{{"id", t.info}, {"name", kind == QLatin1String("note") ? was.completeBaseName() : was.fileName()},
+                           {"path", t.original}, {"folder", relativeFolder(t.original)}, {"kind", kind}, {"file", t.file},
+                           {"deleted", t.deleted.toMSecsSinceEpoch()}, {"notes", notes}};
+    }
+    return out;
+}
+
+QString NoteStore::trashText(const QString &id) const
+{
+    const QVector<Trash::Item> items = Trash::list(m_root);
+    for (const Trash::Item &t : items) {
+        if (t.info != id)
+            continue;
+        if (!QFileInfo(t.file).isDir())
+            return isNoteName(QFileInfo(t.original).fileName()) ? readFile(t.file) : QString();
+        QStringList names;
+        QDirIterator it(t.file, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext())
+            names << it.next().mid(t.file.size() + 1);
+        QCollator col;
+        col.setNumericMode(true);
+        col.setCaseSensitivity(Qt::CaseInsensitive);
+        std::sort(names.begin(), names.end(), [&col](const QString &a, const QString &b) { return col.compare(a, b) < 0; });
+        return names.join(QLatin1Char('\n'));
+    }
+    return {};
+}
+
+QString NoteStore::restoreFromTrash(const QString &id)
+{
+    const QVector<Trash::Item> items = Trash::list(m_root);
+    for (const Trash::Item &t : items) {
+        if (t.info != id)
+            continue;
+        const QString path = Trash::restore(t);
+        if (path.isEmpty()) {
+            emit errorOccurred(tr("Couldn't restore “%1”").arg(QFileInfo(t.original).fileName()));
+            return {};
+        }
+        expandTo(path);
+        rebuild();
+        return path;
+    }
+    emit errorOccurred(tr("That isn't in the trash any more"));
+    return {};
+}
+
+int NoteStore::deleteFromTrash(const QStringList &ids)
+{
+    int n = 0;
+    const QVector<Trash::Item> items = Trash::list(m_root);
+    for (const Trash::Item &t : items) {
+        if (!ids.contains(t.info))
+            continue;
+        QStringList notes; // where the notes in it were
+        if (QFileInfo(t.file).isDir()) {
+            QDirIterator it(t.file, QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext())
+                notes << t.original + it.next().mid(t.file.size());
+        } else {
+            notes << t.original;
+        }
+        if (!Trash::remove(t)) {
+            emit errorOccurred(tr("Couldn't delete “%1”").arg(QFileInfo(t.original).fileName()));
+            continue;
+        }
+        ++n;
+        for (const QString &p : std::as_const(notes)) {
+            if (QFileInfo::exists(p))
+                continue; // there's a new note by that name, and the history is its
+            m_history.clear(p);
+            if (m_created.remove(p))
+                m_createdDirty = true;
+        }
+    }
+    saveCreated();
+    return n;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -872,6 +1065,7 @@ QString NoteStore::createNamedNote(const QString &name, const QString &where)
     }
     f.close();
     m_lastKnown.insert(path, QString());
+    setCreated(path, QDateTime::currentMSecsSinceEpoch());
     expandTo(path);
     rebuild();
     return path;
@@ -2118,6 +2312,7 @@ bool NoteStore::writeNew(const QString &path, const QString &text, int cursor)
         return false;
     }
     m_lastKnown.insert(path, text);
+    setCreated(path, QDateTime::currentMSecsSinceEpoch());
     m_newCursor = cursor;
     expandTo(path);
     rebuild();

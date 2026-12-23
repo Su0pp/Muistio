@@ -157,6 +157,12 @@ bool NoteHistory::deleteVersion(const QString &id)
     return QFile::remove(id);
 }
 
+qint64 NoteHistory::oldest(const QString &path) const
+{
+    const QFileInfoList all = m_base.isEmpty() ? QFileInfoList() : listVersions(dirFor(path));
+    return all.isEmpty() ? 0 : timeOf(all.last()).toMSecsSinceEpoch();
+}
+
 int NoteHistory::clear(const QString &path)
 {
     int n = 0;

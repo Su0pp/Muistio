@@ -31,6 +31,8 @@ public:
     Q_INVOKABLE QVariantList versions(const QString &path) const;
     Q_INVOKABLE QString versionText(const QString &id) const;
     Q_INVOKABLE bool deleteVersion(const QString &id);
+    // when the oldest version is from (ms), or 0
+    qint64 oldest(const QString &path) const;
     Q_INVOKABLE int clear(const QString &path);
     // line diff from a to b: [{kind: "same"|"add"|"del"|"skip", text, oldLine, newLine, count}]
     // with unchanged stretches beyond `context` lines folded into "skip" rows

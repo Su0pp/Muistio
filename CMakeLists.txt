@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.16.0 LANGUAGES CXX)
+project(muistio VERSION 0.17.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +20,7 @@ qt_add_executable(muistio
     src/exporter.h src/exporter.cpp
     src/texttools.h src/texttools.cpp
     src/templates.h src/templates.cpp
+    src/trash.h src/trash.cpp
     src/spellchecker.h src/spellchecker.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp
@@ -42,6 +43,8 @@ qt_add_resources(muistio "muistio_qml"
         qml/ExportDialog.qml
         qml/ProgressBadge.qml
         qml/TasksView.qml
+        qml/TrashDialog.qml
+        qml/When.qml
         qml/LinkHover.qml
         qml/LinkPreview.qml
         qml/GraphChip.qml

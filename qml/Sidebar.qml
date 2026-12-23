@@ -21,6 +21,7 @@ Item {
     signal requestCheatsheet()
     signal requestSettings()
     signal requestTasks()
+    signal requestTrash()
     signal openMatch(string path, int start, int length)
     signal requestMove(string path)
 
@@ -422,8 +423,77 @@ Item {
         }
 
         // ---------------------------------------------------------- tree
+        // what the list below is sorted by
+        Item {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 22
+            Layout.topMargin: -4
+            Layout.bottomMargin: -6
+            visible: side.view === "files"
+            Text {
+                x: 12
+                anchors.verticalCenter: parent.verticalCenter
+                text: qsTr("Notes")
+                color: Theme.muted
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+            }
+            Rectangle {
+                id: sortButton
+                readonly property var current: side.sortOrders.find(o => o.key === NoteStore.sortOrder) || side.sortOrders[0]
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                width: sortRow.implicitWidth + 16
+                height: 24
+                radius: sortMouse.pressed ? 6 : 12
+                color: sortMouse.containsMouse || sortMenu.visible ? Theme.surface : "transparent"
+                Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+                Row {
+                    id: sortRow
+                    anchors.centerIn: parent
+                    spacing: 5
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: sortButton.current.short
+                        color: sortMouse.containsMouse ? Theme.fg : Theme.muted
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: sortButton.current.up ? "arrowUp" : "arrowDown"
+                        size: 13
+                        strokeWidth: 2.6
+                        color: sortMouse.containsMouse ? Theme.fg : Theme.muted
+                    }
+                }
+                MouseArea {
+                    id: sortMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: sortMenu.popup(sortButton, 0, sortButton.height + 4)
+                }
+                Tip { visible: sortMouse.containsMouse && !sortMenu.visible; text: qsTr("Sorted by: %1").arg(sortButton.current.text) }
+            }
+        }
+
         ListView {
             id: list
+            // the list is rebuilt when notes change; stay where it was scrolled to
+            property real keepY: 0
+            Connections {
+                target: NoteStore
+                function onModelAboutToBeReset() { list.keepY = list.contentY - list.originY }
+                function onModelReset() {
+                    Qt.callLater(() => {
+                        list.forceLayout()
+                        const room = Math.max(0, list.contentHeight - list.height)
+                        list.contentY = list.originY + Math.min(list.keepY, room)
+                    })
+                }
+            }
             WheelScroll { view: list; parent: list }
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -678,8 +748,19 @@ Item {
                 tooltip: qsTr("Settings (Ctrl+,)")
                 onClicked: side.requestSettings()
             }
-            Text {
+            IconButton {
+                id: trashButton
                 anchors.left: gearButton.right
+                anchors.verticalCenter: parent.verticalCenter
+                size: 28
+                iconSize: 17
+                icon: "trash"
+                tooltip: qsTr("Trash")
+                onClicked: side.requestTrash()
+            }
+            Text {
+                id: countText
+                anchors.left: trashButton.right
                 anchors.leftMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 text: NoteStore.noteCount === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(NoteStore.noteCount)
@@ -691,7 +772,7 @@ Item {
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(implicitWidth, parent.width * 0.6)
+                width: Math.min(implicitWidth, parent.width - countText.x - countText.width - 20)
                 elide: Text.ElideLeft
                 text: NoteStore.rootPath.replace(/^\/home\/[^/]+/, "~")
                 color: folderMouse.containsMouse ? Theme.blue : Theme.muted
@@ -708,6 +789,28 @@ Item {
     }
 
     // -------------------------------------------------------------- menus
+    readonly property var sortOrders: [
+        { key: "name", short: qsTr("Name"), up: true, text: qsTr("Name, A to Z") },
+        { key: "nameReversed", short: qsTr("Name"), up: false, text: qsTr("Name, Z to A") },
+        { key: "edited", short: qsTr("Edited"), up: false, text: qsTr("Last edited, newest first") },
+        { key: "editedReversed", short: qsTr("Edited"), up: true, text: qsTr("Last edited, oldest first") },
+        { key: "created", short: qsTr("Created"), up: false, text: qsTr("Created, newest first") },
+        { key: "createdReversed", short: qsTr("Created"), up: true, text: qsTr("Created, oldest first") }
+    ]
+    MMenu {
+        id: sortMenu
+        Instantiator {
+            model: side.sortOrders
+            delegate: MAction {
+                required property var modelData
+                text: modelData.text
+                iconName: NoteStore.sortOrder === modelData.key ? "check" : "blank"
+                onTriggered: NoteStore.sortOrder = modelData.key
+            }
+            onObjectAdded: (i, action) => sortMenu.insertAction(i, action)
+            onObjectRemoved: (i, action) => sortMenu.removeAction(action)
+        }
+    }
     MMenu {
         id: noteMenu
         property string targetPath
@@ -746,6 +849,7 @@ Item {
         MAction { text: qsTr("New note"); iconName: "noteAdd"; onTriggered: side.requestNewNote("") }
         MAction { text: qsTr("New from template…"); iconName: "template"; onTriggered: side.requestFromTemplate("") }
         MAction { text: qsTr("New folder"); iconName: "folderAdd"; onTriggered: side.requestNewFolder("") }
+        MAction { text: qsTr("Trash…"); iconName: "trash"; onTriggered: side.requestTrash() }
         MAction { text: qsTr("Open notes folder"); iconName: "external"; onTriggered: NoteStore.showInFileManager("") }
     }
 

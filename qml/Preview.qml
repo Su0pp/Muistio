@@ -17,6 +17,7 @@ Item {
     property var headings: []      // for checklist progress next to them
     property var headingPos: []
     property int layoutRev: 0
+    property bool interactive: true     // off where the note is only shown, as in the trash
     signal toggleFold(string key)
 
     signal linkActivated(string link)
@@ -104,7 +105,7 @@ Item {
                              ? Qt.PointingHandCursor : Qt.IBeamCursor
                 onPointChanged: {
                     const p = point.position
-                    if (!hovered || LinkHover.covered(view, p)) return
+                    if (!pv.interactive || !hovered || LinkHover.covered(view, p)) return
                     LinkHover.track(view, view.positionToRectangle(view.positionAt(p.x, p.y)), view.hoveredLink, pv.notePath, point.modifiers)
                 }
                 onHoveredChanged: if (!hovered) LinkHover.leave()
@@ -199,6 +200,7 @@ Item {
                 contentWidth: view.width
                 folded: pv.folded
                 strictLineBreaks: Prefs.strictLineBreaks
+                foldArrows: pv.interactive
                 onRendered: {
                     pv.quotes = renderer.quoteRanges()
                     pv.embeds = renderer.embedRanges()
@@ -220,7 +222,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: 40
         visible: pv.markdown.trim() === ""
-        text: qsTr("This note is empty — switch to Edit (Ctrl+E) to write")
+        text: pv.interactive ? qsTr("This note is empty — switch to Edit (Ctrl+E) to write") : qsTr("This note is empty")
         color: Theme.muted
         font.pixelSize: 14
     }

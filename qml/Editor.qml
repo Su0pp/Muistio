@@ -154,6 +154,11 @@ Item {
     property int activeFirst: -1
     property int activeLast: -1
     property string pendingLink: ""
+    // positionAt gives the nearest text; whether the point is really on it
+    function onText(p, pos) {
+        const r = area.positionToRectangle(pos)
+        return p.y >= r.y && p.y <= r.y + r.height && Math.abs(p.x - r.x) <= Math.max(Prefs.fontSize, r.height * 0.8)
+    }
     function bumpLayout() { Qt.callLater(() => layoutRev++) }
     function refreshDecos() { decoTimer.restart() }
     function updateActive() {
@@ -470,6 +475,7 @@ Item {
         }
         loading = true
         decos = []                // overlays belong to the previous note
+        spellMarks = []
         activeFirst = activeLast = -1
         path = p
         area.text = NoteStore.readNote(p)
@@ -1090,8 +1096,7 @@ Item {
                         const blk = hl.blockAt(pos)
                         if (ed.decos.some(d => (d.type === "embed" || d.type === "image") && d.block === blk)) return
                     }
-                    // positionAt gives the nearest text; the pointer has to be on it
-                    if (p.y < r.y || p.y > r.y + r.height || Math.abs(p.x - r.x) > Prefs.fontSize) { LinkHover.leave(); return }
+                    if (!ed.onText(p, pos)) { LinkHover.leave(); return }
                     LinkHover.track(area, r, NoteStore.linkAt(area.text, pos), ed.path, point.modifiers)
                 }
                 onHoveredChanged: if (!hovered) LinkHover.leave()
@@ -1109,6 +1114,7 @@ Item {
                     ed.pendingLink = ""
                     const p = liveTap.point.position
                     const pos = area.positionAt(p.x, p.y)
+                    if (!ed.onText(p, pos)) return   // the empty space beside a link isn't the link
                     const blk = hl.blockAt(pos)
                     if (blk >= ed.activeFirst && blk <= ed.activeLast) return   // editing this line
                     // embeds (images) aren't followed on a plain click: it just edits that line
@@ -1150,6 +1156,8 @@ Item {
 
             onTextChanged: {
                 LinkHover.dismiss()
+                // even without new mistakes: the marked words may have moved, or belong to the previous note
+                spellTimer.restart()
                 if (ed.loading) return
                 if (activeFocus) Qt.callLater(ed.updateAutocomplete)
                 // Qt also reports formatting-only changes; only real edits count
