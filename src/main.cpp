@@ -20,29 +20,62 @@
 #include <cstdio>
 #include <memory>
 
-// Files to open, from the command line or a file manager's "Open with".
+// What to open, from the command line or a file manager's "Open with".
 // Relative paths are resolved here, against the directory Muistio was started in.
-static QStringList pathsFromArgs(const QStringList &args)
+// Files become absolute paths; --today and --new become "today:" and
+// "new:<title>\t<template>", which can't be mistaken for one.
+static bool requestsFromArgs(const QStringList &args, QStringList *out)
 {
-    QStringList out;
     bool onlyFiles = false;
+    QString templateName;
+    int newAt = -1;
+    const auto clean = [](const QString &s) { return s.simplified(); }; // one line, no tabs
     for (int i = 1; i < args.size(); ++i) {
         const QString &a = args.at(i);
-        if (!onlyFiles && a == QLatin1String("--")) {
-            onlyFiles = true;
+        if (!onlyFiles && a.startsWith(QLatin1Char('-'))) {
+            const QString name = a.section(QLatin1Char('='), 0, 0);
+            const bool hasValue = a.contains(QLatin1Char('='));
+            QString value = a.section(QLatin1Char('='), 1);
+            const auto takeNext = [&] {
+                if (!hasValue && i + 1 < args.size() && !args.at(i + 1).startsWith(QLatin1Char('-')))
+                    value = args.at(++i);
+            };
+            if (a == QLatin1String("--")) {
+                onlyFiles = true;
+            } else if (a == QLatin1String("--today")) {
+                *out << QStringLiteral("today:");
+            } else if (name == QLatin1String("--new")) {
+                takeNext();
+                newAt = int(out->size());
+                *out << QStringLiteral("new:") + clean(value);
+            } else if (name == QLatin1String("--template")) {
+                takeNext();
+                templateName = clean(value);
+                if (templateName.isEmpty()) {
+                    fprintf(stderr, "muistio: --template needs the name of a template\n");
+                    return false;
+                }
+            } else if (a.startsWith(QLatin1String("--"))) {
+                fprintf(stderr, "muistio: ignoring unknown option %s (see muistio --help)\n", qPrintable(a));
+            }
             continue;
         }
-        if (!onlyFiles && a.startsWith(QLatin1Char('-')))
-            continue;
         QString p;
         if (a.startsWith(QLatin1String("file:")))
             p = QUrl(a).toLocalFile();
         else if (!a.contains(QLatin1String("://")))
             p = QFileInfo(a).absoluteFilePath();
         if (!p.isEmpty())
-            out << QDir::cleanPath(p);
+            *out << QDir::cleanPath(p);
     }
-    return out;
+    if (!templateName.isEmpty()) {
+        if (newAt < 0) { // --template on its own means a new note too
+            newAt = int(out->size());
+            *out << QStringLiteral("new:");
+        }
+        (*out)[newAt] += QLatin1Char('\t') + templateName;
+    }
+    return true;
 }
 
 static QString serverName()
@@ -63,20 +96,31 @@ int main(int argc, char *argv[])
         return 0;
     }
     if (args.contains(QLatin1String("--help")) || args.contains(QLatin1String("-h"))) {
-        printf("Usage: muistio [FILE...]\n\n"
+        printf("Usage: muistio [OPTIONS] [FILE...]\n\n"
                "Opens Muistio, or the given Markdown files in tabs. If Muistio is\n"
-               "already running, the files open in the existing window.\n");
+               "already running, everything opens in the existing window.\n\n"
+               "  --today             open today's daily note, creating it if needed\n"
+               "  --new [TITLE]       start a new note, or open the one with that title\n"
+               "  --template NAME     start the new note from a template\n"
+               "  --version           print the version\n"
+               "  -h, --help          print this help\n");
         return 0;
     }
 
     // One window only: two would autosave over each other's changes.
     // A second launch hands its files to the running Muistio and exits.
-    const QStringList toOpen = pathsFromArgs(args);
+    QStringList toOpen;
+    if (!requestsFromArgs(args, &toOpen))
+        return 2;
     {
         QCoreApplication probeApp(argc, argv); // no display needed just to hand files over
         QLocalSocket probe;
         probe.connectToServer(serverName());
         if (probe.waitForConnected(500)) {
+            // the launcher's permission to take focus, which the open window needs on Wayland
+            const QByteArray token = qgetenv("XDG_ACTIVATION_TOKEN");
+            if (!token.isEmpty())
+                probe.write("token:" + token + '\n');
             probe.write(toOpen.join(QLatin1Char('\n')).toUtf8() + '\n');
             probe.waitForBytesWritten(1000);
             probe.disconnectFromServer();
@@ -132,7 +176,9 @@ int main(int argc, char *argv[])
                 buffer->append(s->readAll());
                 QStringList paths;
                 for (const QString &line : QString::fromUtf8(*buffer).split(QLatin1Char('\n')))
-                    if (!line.isEmpty())
+                    if (line.startsWith(QLatin1String("token:")))
+                        qputenv("XDG_ACTIVATION_TOKEN", line.mid(6).toUtf8());
+                    else if (!line.isEmpty())
                         paths << line;
                 store.requestOpen(paths, false); // empty: just bring the window forward
                 s->deleteLater();

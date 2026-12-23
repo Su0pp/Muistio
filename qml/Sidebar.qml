@@ -12,6 +12,7 @@ Item {
     property var tags: []
 
     signal openNote(string path)
+    signal requestFromTemplate(string where)
     signal requestNewNote(string where)
     signal requestNewFolder(string where)
     signal requestDelete(string path)
@@ -729,6 +730,7 @@ Item {
         id: folderMenu
         property string targetPath
         MAction { text: qsTr("New note here"); iconName: "noteAdd"; onTriggered: side.requestNewNote(folderMenu.targetPath) }
+        MAction { text: qsTr("New from template…"); iconName: "template"; onTriggered: side.requestFromTemplate(folderMenu.targetPath) }
         MAction { text: qsTr("New folder here"); iconName: "folderAdd"; onTriggered: side.requestNewFolder(folderMenu.targetPath) }
         MAction { text: qsTr("Rename"); iconName: "pencil"; onTriggered: side.renamingPath = folderMenu.targetPath }
         MAction { text: qsTr("Move to…"); iconName: "folderMove"; onTriggered: side.requestMove(folderMenu.targetPath) }
@@ -742,6 +744,7 @@ Item {
     MMenu {
         id: rootMenu
         MAction { text: qsTr("New note"); iconName: "noteAdd"; onTriggered: side.requestNewNote("") }
+        MAction { text: qsTr("New from template…"); iconName: "template"; onTriggered: side.requestFromTemplate("") }
         MAction { text: qsTr("New folder"); iconName: "folderAdd"; onTriggered: side.requestNewFolder("") }
         MAction { text: qsTr("Open notes folder"); iconName: "external"; onTriggered: NoteStore.showInFileManager("") }
     }

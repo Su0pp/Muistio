@@ -138,6 +138,19 @@ public:
     // under the heading, subheadings included
     Q_INVOKABLE QVariantList outline(const QString &text) const;
 
+    // templates: notes in the templates folder, copied into new notes
+    QString templateFolder() const;
+    bool inTemplates(const QString &path) const;
+    Q_INVOKABLE QVariantList templates() const;
+    Q_INVOKABLE QVariantMap fillTemplate(const QString &templatePath, const QString &notePath) const;
+    Q_INVOKABLE QString createFromTemplate(const QString &templatePath, const QString &title, const QString &where);
+    Q_INVOKABLE QString saveAsTemplate(const QString &name, const QString &text);
+    Q_INVOKABLE bool addExampleTemplates();
+    // the note for "muistio --new": opens it if it's already there
+    Q_INVOKABLE QString quickNote(const QString &title, const QString &templateName);
+    // where typing should start in the note just created, once; -1 if there wasn't one
+    Q_INVOKABLE int takeNewCursor();
+
     // daily notes
     QString dailyFolder() const;
     Q_INVOKABLE QString dailyNotePath(const QString &isoDate) const;
@@ -242,6 +255,10 @@ private:
     QString m_openNote;
     QSet<QString> m_external;
     QStringList m_pendingOpens;
+    int m_newCursor = -1;
+    bool writeNew(const QString &path, const QString &text, int cursor);
+    static QString fileNameFor(const QString &title);
+    void moveTemplateSettings(const QString &source, const QString &target);
     struct ReplaceBackup { QString before; QString after; };
     QHash<QString, ReplaceBackup> m_replaceBackup; // last replace across notes
     int m_noteCount = 0;

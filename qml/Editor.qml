@@ -522,6 +522,26 @@ Item {
         area.cursorPosition = p + t.length
         area.forceActiveFocus()
     }
+    // start typing at a position; for a note that was just created
+    function placeCursor(pos) {
+        area.cursorPosition = Math.max(0, Math.min(area.length, pos))
+        area.forceActiveFocus()
+        flick.ensureVisible(area.positionToRectangle(area.cursorPosition))
+    }
+    // replaces the selection with a filled-in template
+    function insertTemplate(t) {
+        const s = area.selectionStart
+        let text = t.text, caret = s + t.cursor
+        // front matter only means something at the very top
+        const front = text.match(/^---\n[\s\S]*?\n---\n/)
+        if (front && s > 0) {
+            text = text.substring(front[0].length)
+            caret = Math.max(s, caret - front[0].length)
+        }
+        applyEdit({ start: s, length: area.selectionEnd - s, replacement: text, selStart: caret, selEnd: caret })
+        area.forceActiveFocus()
+    }
+    readonly property alias noteText: area.text
     function copyToClipboard(t) {
         clipHelper.text = t
         clipHelper.selectAll()

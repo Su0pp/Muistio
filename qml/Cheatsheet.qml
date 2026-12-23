@@ -62,12 +62,18 @@ Popup {
         { code: "| a | b |\n|---|---|\n| 1 | 2 |", html: qsTr("table") },
         { code: qsTr("Tab / Enter in a table"), html: qsTr("next cell / next row, adding rows at the end") },
         { code: "---", html: qsTr("horizontal line") },
-        { code: "---\ntags: [a, b]\n---", html: qsTr("front matter (at the very top)") }
+        { code: "---\ntags: [a, b]\n---", html: qsTr("front matter (at the very top)") },
+        { group: qsTr("Templates") },
+        { code: "{{date}} {{time}} {{title}}", html: qsTr("filled in when a template is used") },
+        { code: "{{date:dddd d MMMM}}", html: qsTr("a date in your own format") },
+        { code: "{{yesterday}} {{tomorrow}}", html: qsTr("dates for linking daily notes") },
+        { code: "{{cursor}}", html: qsTr("where typing starts") }
     ]
 
     readonly property var shortcuts: [
         { group: qsTr("Notes") },
         { keys: "Ctrl+N", what: qsTr("New note") },
+        { keys: "Ctrl+Alt+N", what: qsTr("New note from a template") },
         { keys: "Ctrl+Shift+N", what: qsTr("New folder") },
         { keys: "Ctrl+Shift+D", what: qsTr("Today's daily note") },
         { keys: "F2", what: qsTr("Rename note") },

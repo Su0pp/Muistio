@@ -24,13 +24,30 @@ ApplicationWindow {
         linksShown = true
     }
 
-    function openDaily(iso) {
+    function openDaily(iso, newTab) {
         const p = NoteStore.openDailyNote(iso)
         if (p === "") return
+        const cursor = NoteStore.takeNewCursor()
+        if (cursor >= 0) { openCreated(p, cursor, newTab); return }
         sidebar.reveal(p)
         if (editor.mode === "read") editor.setMode(editor.lastEditMode)
-        openNote(p)
-        editor.focusBody()
+        openNote(p, newTab)
+    }
+    // a note that was just made, ready to type into where its template says
+    function openCreated(p, cursor, newTab) {
+        sidebar.reveal(p)
+        if (editor.mode === "read") editor.setMode(editor.lastEditMode)
+        showInTab(p, newTab === true)
+        Qt.callLater(() => editor.placeCursor(cursor))
+    }
+    function newFromTemplate(where) { templatePicker.openForNew(Prefs.newNoteInRoot ? "" : where) }
+    function insertTemplate() {
+        if (editor.mode === "read") editor.setMode(editor.lastEditMode)
+        templatePicker.openToInsert()
+    }
+    function saveAsTemplate() {
+        const p = NoteStore.saveAsTemplate(NoteStore.baseName(editor.path), editor.noteText)
+        if (p !== "") snack.show(qsTr("Saved as the template “%1”").arg(NoteStore.baseName(p)), qsTr("Open"), () => { sidebar.reveal(p); openNote(p, true) })
     }
     function todayIso() {
         const t = new Date()
@@ -152,9 +169,23 @@ ApplicationWindow {
         activateTab(c)
     }
 
-    // files from the command line or a file manager's "Open with"
+    // files, --today and --new from the command line, or a file manager's "Open with"
     function openPaths(list) {
         for (const raw of list) {
+            const inNewTab = tabs.length > 0
+            if (raw === "today:") { openDaily(todayIso(), inNewTab); continue }
+            if (raw.startsWith("new:")) {
+                const [title, template] = raw.substring(4).split("\t")
+                const n = NoteStore.quickNote(title, template || "")
+                if (n === "") continue
+                const cursor = NoteStore.takeNewCursor()
+                if (cursor < 0) { sidebar.reveal(n); openNote(n, inNewTab) }   // it was already there
+                else {
+                    openCreated(n, cursor, inNewTab)
+                    if (title === "" && !template) Qt.callLater(() => editor.focusTitle())
+                }
+                continue
+            }
             const p = NoteStore.openExternal(raw)
             if (p === "") continue
             if (NoteStore.isInside(p)) sidebar.reveal(p)
@@ -298,6 +329,7 @@ ApplicationWindow {
             replaceConfirm.open()
         }
         onRequestNewNote: (where) => win.newNote(where)
+        onRequestFromTemplate: (where) => win.newFromTemplate(where)
         onRequestNewFolder: (where) => win.newFolder(where)
         onRequestDelete: (path) => win.askDelete(path)
         onRequestCalendar: (anchor) => {
@@ -444,6 +476,20 @@ ApplicationWindow {
         onRestored: snack.show(qsTr("Restored the earlier version. The text from before is in history too."))
     }
 
+    TemplatePicker {
+        id: templatePicker
+        onNewChosen: (template, title, where) => {
+            const p = NoteStore.createFromTemplate(template, title, where)
+            if (p === "") return
+            openCreated(p, NoteStore.takeNewCursor())
+            if (title === "") Qt.callLater(() => editor.focusTitle())
+        }
+        onInsertChosen: (template) => {
+            const t = NoteStore.fillTemplate(template, editor.path)
+            if (t.text !== undefined) Qt.callLater(() => editor.insertTemplate(t))
+        }
+    }
+
     MovePicker {
         id: movePicker
         onChosen: (path, folder) => {
@@ -509,6 +555,9 @@ ApplicationWindow {
         commands: [
             { title: qsTr("New note"), icon: "plus", shortcut: "Ctrl+N", run: () => win.newNote(sidebar.selectedPath) },
             { title: qsTr("New folder"), icon: "folderAdd", shortcut: "Ctrl+Shift+N", run: () => win.newFolder(sidebar.selectedPath) },
+            { title: qsTr("New note from template"), icon: "template", shortcut: "Ctrl+Alt+N", run: () => win.newFromTemplate(sidebar.selectedPath) },
+            { title: qsTr("Insert template"), icon: "template", available: () => editor.showNote, run: () => win.insertTemplate() },
+            { title: qsTr("Save this note as a template"), icon: "template", available: () => editor.showNote, run: () => win.saveAsTemplate() },
             { title: qsTr("Open today's daily note"), icon: "calendar", shortcut: "Ctrl+Shift+D", run: () => win.openDaily(win.todayIso()) },
             { title: qsTr("Open previous daily note"), icon: "chevronLeft", shortcut: "", run: () => win.adjacentDaily(-1) },
             { title: qsTr("Open next daily note"), icon: "chevron", shortcut: "", run: () => win.adjacentDaily(1) },
@@ -605,6 +654,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+B"; onActivated: win.showPanel("links") }
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: win.showPanel("outline") }
     Shortcut { sequence: "Ctrl+P"; onActivated: palette.open() }
+    Shortcut { sequence: "Ctrl+Alt+N"; onActivated: win.newFromTemplate(sidebar.selectedPath) }
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.openDaily(win.todayIso()) }
     Shortcut { sequence: "Ctrl+\\"; onActivated: win.sidebarShown = !win.sidebarShown }
     Shortcut { sequence: "F2"; enabled: editor.path !== ""; onActivated: editor.focusTitle() }

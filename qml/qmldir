@@ -38,3 +38,4 @@ Segmented 1.0 Segmented.qml
 ExportDialog 1.0 ExportDialog.qml
 ProgressBadge 1.0 ProgressBadge.qml
 TasksView 1.0 TasksView.qml
+TemplatePicker 1.0 TemplatePicker.qml

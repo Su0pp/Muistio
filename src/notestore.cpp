@@ -1,5 +1,6 @@
 #include "notestore.h"
 #include "search.h"
+#include "templates.h"
 
 #include <QCollator>
 #include <QDate>
@@ -78,7 +79,7 @@ QVariant NoteStore::data(const QModelIndex &index, int role) const
     case TasksDoneRole:
     case TasksTotalRole: {
         const auto it = m_notes.constFind(n.path);
-        if (n.isDir || it == m_notes.constEnd())
+        if (n.isDir || it == m_notes.constEnd() || inTemplates(n.path))
             return 0;
         return role == TasksDoneRole ? it->tasksDone : it->tasksTotal;
     }
@@ -618,6 +619,7 @@ QString NoteStore::relocate(const QString &source, const QString &target, bool e
         m_external.insert(target);
     }
     movePinned(source, target);
+    moveTemplateSettings(source, target);
     if (m_openNote == source)
         setOpenNote(target);
     else if (m_openNote.startsWith(prefix))
@@ -857,10 +859,7 @@ QString NoteStore::findFile(const QString &name, const QString &fromPath) const
 
 QString NoteStore::createNamedNote(const QString &name, const QString &where)
 {
-    QString n = name.trimmed();
-    n.replace(QLatin1Char('/'), QLatin1Char(' '));
-    while (n.startsWith(QLatin1Char('.')))
-        n.remove(0, 1);
+    const QString n = fileNameFor(name);
     if (n.isEmpty())
         return createNote(where);
     const QString path = dirFor(where) + QLatin1Char('/') + n + QStringLiteral(".md");
@@ -945,7 +944,7 @@ QVariantList NoteStore::taskList(const QString &query) const
     const Search::Query q = Search::parse(query, Search::Options());
     QVector<const NoteInfo *> notes;
     for (const NoteInfo &n : m_notes)
-        if (n.tasksTotal > 0 && Search::passesFilters(q, n.name, relativeFolder(n.path), n.tags))
+        if (n.tasksTotal > 0 && !inTemplates(n.path) && Search::passesFilters(q, n.name, relativeFolder(n.path), n.tags))
             notes << &n;
     QCollator col;
     col.setNumericMode(true);
@@ -1942,6 +1941,177 @@ QVariantList NoteStore::outline(const QString &text) const
     return out;
 }
 
+// ---------------------------------------------------------------- templates
+
+QString NoteStore::templateFolder() const
+{
+    const QString f = m_settings.value(QStringLiteral("templateFolder")).toString();
+    return QDir::cleanPath(m_root + QLatin1Char('/') + (f.isEmpty() ? QStringLiteral("Templates") : f));
+}
+
+bool NoteStore::inTemplates(const QString &path) const
+{
+    const QString dir = templateFolder();
+    return dir != m_root && (path == dir || path.startsWith(dir + QLatin1Char('/')));
+}
+
+QVariantList NoteStore::templates() const
+{
+    QVariantList out;
+    const QString dir = templateFolder();
+    for (const NoteInfo &n : m_notes) {
+        if (!inTemplates(n.path))
+            continue;
+        QString preview;
+        static const QRegularExpression frontRe(QStringLiteral("\\A---\\n.*?\\n---(?:\\n|\\z)"),
+                                                QRegularExpression::DotMatchesEverythingOption);
+        static const QRegularExpression marksRe(
+            QStringLiteral("^\\s*(?:#{1,6}\\s+|[-*+]\\s+(?:\\[.\\]\\s*)?|>\\s*)|\\{\\{\\s*cursor\\s*\\}\\}"),
+            QRegularExpression::CaseInsensitiveOption);
+        QString body = n.text;
+        body.remove(frontRe);
+        const QStringList lines = body.split(QLatin1Char('\n'));
+        for (QString l : lines) {
+            const QString p = plainText(l.remove(marksRe)).trimmed();
+            if (p.isEmpty())
+                continue;
+            preview += (preview.isEmpty() ? QString() : QStringLiteral("  ·  ")) + p;
+            if (preview.size() > 90)
+                break;
+        }
+        const QString sub = QFileInfo(n.path).absolutePath().mid(dir.size() + 1);
+        out << QVariantMap{{"path", n.path}, {"name", sub.isEmpty() ? n.name : sub + QLatin1Char('/') + n.name},
+                           {"relative", n.path.mid(m_root.size() + 1)}, {"preview", preview}};
+    }
+    QCollator col;
+    col.setNumericMode(true);
+    col.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(out.begin(), out.end(), [&col](const QVariant &a, const QVariant &b) {
+        return col.compare(a.toMap().value(QStringLiteral("name")).toString(),
+                           b.toMap().value(QStringLiteral("name")).toString()) < 0;
+    });
+    return out;
+}
+
+QVariantMap NoteStore::fillTemplate(const QString &templatePath, const QString &notePath) const
+{
+    const QString name = QFileInfo(notePath).completeBaseName();
+    QDateTime when = QDateTime::currentDateTime();
+    if (isDailyNote(notePath)) // a daily note's date is its own
+        when.setDate(QDate::fromString(name, Qt::ISODate));
+    QFile f(templatePath);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const Templates::Filled filled = Templates::fill(QString::fromUtf8(f.readAll()), name, when);
+    return {{"text", filled.text}, {"cursor", filled.cursor}};
+}
+
+QString NoteStore::fileNameFor(const QString &title)
+{
+    QString n = title.simplified();
+    n.replace(QLatin1Char('/'), QLatin1Char(' '));
+    while (n.startsWith(QLatin1Char('.')))
+        n.remove(0, 1);
+    return n.trimmed();
+}
+
+bool NoteStore::writeNew(const QString &path, const QString &text, int cursor)
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile f(path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0 || !f.commit()) {
+        emit errorOccurred(tr("Couldn't create “%1”").arg(QFileInfo(path).completeBaseName()));
+        return false;
+    }
+    m_lastKnown.insert(path, text);
+    m_newCursor = cursor;
+    expandTo(path);
+    rebuild();
+    return true;
+}
+
+int NoteStore::takeNewCursor()
+{
+    const int c = m_newCursor;
+    m_newCursor = -1;
+    return c;
+}
+
+QString NoteStore::createFromTemplate(const QString &templatePath, const QString &title, const QString &where)
+{
+    if (!QFileInfo(templatePath).isFile()) {
+        emit errorOccurred(tr("That template is gone"));
+        return {};
+    }
+    QString dir = dirFor(where);
+    if (inTemplates(dir)) // a note made from a template isn't one
+        dir = m_root;
+    const QString name = fileNameFor(title);
+    const QString path = uniquePath(dir, name.isEmpty() ? tr("Untitled") : name, QStringLiteral(".md"));
+    const QVariantMap filled = fillTemplate(templatePath, path);
+    return writeNew(path, filled.value(QStringLiteral("text")).toString(),
+                    filled.value(QStringLiteral("cursor")).toInt()) ? path : QString();
+}
+
+QString NoteStore::quickNote(const QString &title, const QString &templateName)
+{
+    const QString name = fileNameFor(title);
+    if (!name.isEmpty()) {
+        const QString there = m_root + QLatin1Char('/') + name + QStringLiteral(".md");
+        if (QFileInfo(there).isFile())
+            return there;
+    }
+    if (!templateName.isEmpty()) {
+        const QVariantList all = templates();
+        for (const QVariant &t : all)
+            if (t.toMap().value(QStringLiteral("name")).toString().compare(templateName, Qt::CaseInsensitive) == 0)
+                return createFromTemplate(t.toMap().value(QStringLiteral("path")).toString(), title, {});
+        emit errorOccurred(tr("There's no template called “%1”").arg(templateName));
+    }
+    const QString path = name.isEmpty() ? uniquePath(m_root, tr("Untitled"), QStringLiteral(".md"))
+                                        : m_root + QLatin1Char('/') + name + QStringLiteral(".md");
+    return writeNew(path, QString(), 0) ? path : QString();
+}
+
+QString NoteStore::saveAsTemplate(const QString &name, const QString &text)
+{
+    const QString path = uniquePath(templateFolder(), name, QStringLiteral(".md"));
+    const bool ok = writeNew(path, text, -1);
+    return ok ? path : QString();
+}
+
+bool NoteStore::addExampleTemplates()
+{
+    const QVector<QPair<QString, QString>> examples{
+        {tr("Daily note"), tr("# {{date:dddd d MMMM yyyy}}\n\n[[{{yesterday}}]] · [[{{tomorrow}}]]\n\n"
+                              "## To do\n\n- [ ] {{cursor}}\n\n## Notes\n\n")},
+        {tr("Meeting"), tr("# {{title}}\n\n**When:** {{date}} {{time}}\n**Who:** {{cursor}}\n\n"
+                           "## Notes\n\n## To do\n\n- [ ] \n")},
+        {tr("Project"), tr("---\ntags: [project]\n---\n# {{title}}\n\nStarted {{date}}\n\n"
+                           "## Goal\n\n{{cursor}}\n\n## Tasks\n\n- [ ] \n\n## Links\n\n")}};
+    bool ok = true;
+    for (const auto &e : examples) {
+        const QString path = templateFolder() + QLatin1Char('/') + e.first + QStringLiteral(".md");
+        if (!QFileInfo::exists(path))
+            ok = writeNew(path, e.second, -1) && ok;
+    }
+    return ok;
+}
+
+void NoteStore::moveTemplateSettings(const QString &source, const QString &target)
+{
+    if (!insideRoot(source) || !insideRoot(target))
+        return;
+    const QString from = source.mid(m_root.size() + 1), to = target.mid(m_root.size() + 1);
+    if (templateFolder() == source)
+        m_settings.setValue(QStringLiteral("templateFolder"), to);
+    const QString daily = m_settings.value(QStringLiteral("dailyTemplate")).toString();
+    if (daily == from)
+        m_settings.setValue(QStringLiteral("dailyTemplate"), to);
+    else if (daily.startsWith(from + QLatin1Char('/')))
+        m_settings.setValue(QStringLiteral("dailyTemplate"), to + daily.mid(from.size()));
+}
+
 // ---------------------------------------------------------------- daily notes
 
 QString NoteStore::dailyFolder() const
@@ -1963,18 +2133,17 @@ QString NoteStore::openDailyNote(const QString &isoDate)
     const QString path = dailyNotePath(isoDate);
     if (QFileInfo(path).isFile())
         return path;
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly)) {
-        emit errorOccurred(tr("Couldn't create the daily note"));
-        return {};
+    QString source = QStringLiteral("# {{date:dddd d MMMM yyyy}}\n\n");
+    const QString chosen = m_settings.value(QStringLiteral("dailyTemplate")).toString();
+    if (!chosen.isEmpty()) {
+        const QString t = m_root + QLatin1Char('/') + chosen;
+        if (QFileInfo(t).isFile())
+            source = readNote(t);
+        else
+            emit errorOccurred(tr("The daily note template “%1” is gone").arg(QFileInfo(chosen).completeBaseName()));
     }
-    const QString heading = QLocale().toString(date, QStringLiteral("dddd d MMMM yyyy"));
-    f.write(QStringLiteral("# %1\n\n").arg(heading).toUtf8());
-    f.commit();
-    expandTo(path);
-    rebuild();
-    return path;
+    const Templates::Filled filled = Templates::fill(source, isoDate, QDateTime(date, QTime::currentTime()));
+    return writeNew(path, filled.text, filled.cursor) ? path : QString();
 }
 
 QVariantList NoteStore::dailyNoteDays(int year, int month) const
@@ -2044,6 +2213,9 @@ QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, 
     };
 
     QStringList paths = m_notes.keys();
+    // templates link to placeholders, not notes
+    paths.erase(std::remove_if(paths.begin(), paths.end(),
+                               [&](const QString &p) { return p != center && inTemplates(p); }), paths.end());
     std::sort(paths.begin(), paths.end());
     for (const QString &p : std::as_const(paths))
         nodeFor(p, p, m_notes.value(p).name, false);
@@ -2059,6 +2231,8 @@ QVariantMap NoteStore::graphData(bool includeUnresolved, const QString &center, 
                 b = nodeFor(QStringLiteral("?") + raw.toLower(), QString(), raw, true);
             } else {
                 if (target == p)
+                    continue;
+                if (!index.contains(target))
                     continue;
                 b = index.value(target);
             }
@@ -2243,6 +2417,7 @@ bool NoteStore::setRootPath(const QString &path)
     m_settings.remove(QStringLiteral("recent"));
     m_settings.remove(QStringLiteral("tabs"));
     m_settings.remove(QStringLiteral("folds"));
+    m_settings.remove(QStringLiteral("dailyTemplate"));
     if (!m_filter.isEmpty()) {
         m_filter.clear();
         emit filterChanged();

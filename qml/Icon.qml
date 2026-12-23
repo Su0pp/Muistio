@@ -36,6 +36,7 @@ Item {
         export: "M12 15V4 M8 8l4-4 4 4 M5 13v5a2 2 0 002 2h10a2 2 0 002-2v-5",
         history: "M3.5 12a8.5 8.5 0 102.6-6.1 M3.5 4.5v4h4 M12 8v4.2l2.8 1.8",
         home: "M4 11l8-6.5 8 6.5 M6 9.5V19h4.5v-5h3v5H18V9.5",
+        template: "M4 4h16v5H4z M4 13h7v7H4z M15 13h5 M15 16.5h5 M15 20h5",
         table: "M4 5h16v14H4z M4 10h16 M4 14.5h16 M12 5v14",
         alignLeft: "M4 6h16 M4 12h10 M4 18h13",
         alignCenter: "M4 6h16 M7 12h10 M5.5 18h13",

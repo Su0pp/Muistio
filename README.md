@@ -84,6 +84,9 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   with a Tags view listing every tag and how many notes use it.
 - **Outline** of the current note's headings; click to jump.
 - **Daily notes** with a calendar that marks the days that have one.
+- **Templates**: start a note from one (Ctrl+Alt+N), insert one into the open note, or have every new
+  daily note begin as a copy of one. Dates, times and titles are filled in for you.
+- **From the command line**: `muistio --today` and `muistio --new "Title"`, for keybinds.
 - **Tabs**, restored when you reopen the app.
 
 ### Finding
@@ -193,10 +196,47 @@ picks up the changes.
 |---|---|
 | `~/Notes` | Your notes (changeable in Settings) |
 | `~/Notes/Daily` | Daily notes, named `YYYY-MM-DD.md` (changeable) |
+| `~/Notes/Templates` | Templates (changeable) |
 | `~/Notes/Attachments` | Pasted and dropped files (changeable) |
 | `~/.config/Muistio/Muistio.conf` | Settings, open tabs, pins, folds |
 | `~/.config/Muistio/dictionary.txt` | Words you've added to the dictionary, one per line |
 | `~/.local/share/Muistio/history` | Note history (plain `.md` copies, one folder per note) |
+
+### Templates
+
+Every note in the `Templates` folder is a template. *New note from template* offers to add a few
+examples if you don't have any, and *Save this note as a template* in the command palette copies the
+open note there. Choose the one for daily notes in Settings → Files.
+
+These are filled in when a template is used:
+
+| Placeholder | Becomes |
+|---|---|
+| `{{title}}` | The note's name |
+| `{{date}}` | The date, as `2026-12-23` (in a daily note, that note's day) |
+| `{{time}}` | The time, as `14:30` |
+| `{{yesterday}}`, `{{tomorrow}}` | The days around it; `[[{{yesterday}}]]` links to the previous daily note |
+| `{{cursor}}` | Nothing; typing starts here |
+
+Dates and times take a format after a colon, such as `{{date:dddd d MMMM yyyy}}` or `{{time:HH.mm}}`.
+Obsidian-style `YYYY-MM-DD` works too. Tasks in templates don't show up in the tasks view, and
+templates don't appear in the graph.
+
+### Command line
+
+```sh
+muistio --today                               # today's daily note
+muistio --new                                 # a new note
+muistio --new "Shopping"                      # a note with a title, or open it if it exists
+muistio --new "Budget" --template Meeting     # a new note from a template
+```
+
+If Muistio is already running, these open in its window. For example, as keybinds in Hyprland:
+
+```lua
+hl.bind("SUPER + N", hl.dsp.exec_cmd("muistio --new"))
+hl.bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("muistio --today"))
+```
 
 ### Opening files
 
@@ -216,6 +256,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 | Keys | Action |
 |---|---|
 | Ctrl+N / Ctrl+Shift+N | New note / new folder |
+| Ctrl+Alt+N | New note from a template |
 | Ctrl+Shift+D | Today's daily note |
 | Ctrl+O | Quick switcher |
 | Ctrl+P | Command palette |
@@ -246,8 +287,8 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 - **Appearance:** colours (wallpaper or Tokyo Night), text size, line width, scroll speed, smooth
   scrolling, checklist progress, word count.
 - **Editing:** live preview or source mode, opening notes in the reading view, closing `[[` automatically,
-  strict line breaks.
-- **Files:** notes folder, daily notes and attachments folders, where new notes go, updating links when
+  smart paste, strict line breaks.
+- **Files:** notes folder, daily notes, templates and attachments folders, the daily note template, where new notes go, updating links when
   renaming or moving, asking before moving to the trash.
 - **Spelling:** on or off, which languages to check, and your personal word list.
 - **History:** on or off, how often to keep a version (2 minutes to an hour), how long to keep them
@@ -271,7 +312,8 @@ turn on *Strict line breaks* for standard Markdown behaviour.
   (or with `sudo` for `/usr/share/applications`) after installing. `cmake --install` does this for you
   when `update-desktop-database` is installed.
 - **On Hyprland, opening a file doesn't bring the window to the front:** Hyprland ignores focus
-  requests by default. Add `misc { focus_on_activate = true }` to your Hyprland config.
+  requests by default. Add `hl.config({ misc = { focus_on_activate = true } })` to your Hyprland config
+  (`misc { focus_on_activate = true }` in the older `hyprland.conf` format).
 - **An old version still starts after reinstalling:** check for leftovers from an earlier install
   under another prefix, such as `/usr/local/bin/muistio` versus `/usr/bin/muistio`.
 
@@ -279,6 +321,8 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 
 | Path | What |
 |---|---|
+| `src/templates.*` | Filling in template placeholders |
+| `src/texttools.*` | List and table editing, web page to Markdown conversion for pasting |
 | `src/notestore.*` | The notes folder: tree, file operations, index, links, tags, search, daily notes, settings |
 | `src/markdownhighlighter.*` | Editor highlighting, live preview and heading folding |
 | `src/markdownrenderer.*` | Reading view: Markdown rendering, checkboxes, quotes, folding |

@@ -9,6 +9,17 @@ Popup {
     id: page
     signal showCheatsheet()
 
+    property var templateList: []
+    property string templateFolder
+    property string dailyTemplate
+    function loadTemplates() {
+        templateFolder = NoteStore.setting("templateFolder", "Templates") || "Templates"
+        dailyTemplate = NoteStore.setting("dailyTemplate", "")
+        templateList = NoteStore.templates()
+    }
+    function setDailyTemplate(t) { NoteStore.setSetting("dailyTemplate", t); dailyTemplate = t }
+    onAboutToShow: loadTemplates()
+
     parent: Overlay.overlay
     anchors.centerIn: parent
     width: Math.min(720, parent.width - 48)
@@ -392,6 +403,47 @@ Popup {
                             value: NoteStore.setting("dailyFolder", "Daily")
                             placeholder: "Daily"
                             onCommitted: (t) => NoteStore.setSetting("dailyFolder", t === "" ? "Daily" : t)
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("Templates folder")
+                        subtitle: qsTr("Every note in here can be used as a template")
+                        PathField {
+                            value: page.templateFolder
+                            placeholder: "Templates"
+                            onCommitted: (t) => { NoteStore.setSetting("templateFolder", t === "" ? "Templates" : t); page.loadTemplates() }
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("Daily note template")
+                        subtitle: page.dailyTemplate !== "" ? qsTr("New daily notes start as a copy of this")
+                                                            : qsTr("New daily notes start with the date as a heading")
+                        FilledButton {
+                            text: page.dailyTemplate === "" ? qsTr("None") : page.dailyTemplate.replace(/^.*\//, "").replace(/\.md$/i, "")
+                            icon: "template"
+                            tonal: true
+                            onClicked: templateMenu.popup(this, 0, height + 6)
+                            MMenu {
+                                id: templateMenu
+                                MAction { text: qsTr("None"); iconName: "blank"; onTriggered: page.setDailyTemplate("") }
+                                Instantiator {
+                                    model: page.templateList
+                                    delegate: MAction {
+                                        required property var modelData
+                                        text: modelData.name
+                                        iconName: modelData.relative === page.dailyTemplate ? "check" : "template"
+                                        onTriggered: page.setDailyTemplate(modelData.relative)
+                                    }
+                                    onObjectAdded: (i, action) => templateMenu.insertAction(i + 1, action)
+                                    onObjectRemoved: (i, action) => templateMenu.removeAction(action)
+                                }
+                                MAction {
+                                    text: qsTr("Add examples")
+                                    iconName: "plus"
+                                    hidden: page.templateList.length > 0
+                                    onTriggered: { NoteStore.addExampleTemplates(); page.loadTemplates() }
+                                }
+                            }
                         }
                     }
                     SettingRow {
