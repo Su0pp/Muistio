@@ -92,6 +92,14 @@ public:
     Q_INVOKABLE QString findFile(const QString &name, const QString &fromPath = {}) const;
     Q_INVOKABLE QString createNamedNote(const QString &name, const QString &where = {});
     Q_INVOKABLE int taskCharPos(const QString &text, int ordinal) const;
+    // {done, total}
+    Q_INVOKABLE QVariantMap taskStats(const QString &text) const;
+    // ticks or unticks every task under a heading (by its place in outline()), or in
+    // the whole note with -1; returns the replacements to make: [{start, length, replacement}]
+    Q_INVOKABLE QVariantList setAllTasks(const QString &text, int heading, bool done) const;
+    // the lines of finished tasks, with what's under them. A finished task with
+    // something still open under it isn't one of them.
+    static QSet<int> doneLines(const QStringList &lines);
     // every task in every note, for the tasks view: [{path, name, folder, done,
     // total, tasks: [{ordinal, text, done, indent, heading, level, section,
     // sectionDone, sectionTotal}]}].

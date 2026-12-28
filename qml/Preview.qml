@@ -22,6 +22,8 @@ Item {
 
     signal linkActivated(string link)
     signal toggleTask(int ordinal)
+    signal sectionMenu(int heading, var anchor)
+    property bool hideDone: false       // leaves out finished tasks
     signal rendered()
 
     function focusView() { view.forceActiveFocus() }
@@ -172,6 +174,8 @@ Item {
                     fontSize: Math.max(11, Prefs.fontSize - 3)
                     x: Math.min(end.x + 14, view.width - width)
                     y: end.y + (end.height - height) / 2 + 1
+                    clickable: pv.interactive
+                    onClicked: pv.sectionMenu(index, this)
                 }
             }
 
@@ -201,6 +205,7 @@ Item {
                 folded: pv.folded
                 strictLineBreaks: Prefs.strictLineBreaks
                 foldArrows: pv.interactive
+                hideDone: pv.hideDone
                 onRendered: {
                     pv.quotes = renderer.quoteRanges()
                     pv.embeds = renderer.embedRanges()

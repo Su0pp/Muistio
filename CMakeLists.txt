@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.17.0 LANGUAGES CXX)
+project(muistio VERSION 0.18.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,6 +21,7 @@ qt_add_executable(muistio
     src/texttools.h src/texttools.cpp
     src/templates.h src/templates.cpp
     src/trash.h src/trash.cpp
+    src/htmltags.h src/htmltags.cpp
     src/spellchecker.h src/spellchecker.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp

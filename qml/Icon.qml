@@ -41,6 +41,7 @@ Item {
         file: "M6 3h8l4 4v14H6z M14 3v4h4",
         arrowUp: "M6 11l6-6 6 6 M12 5v14",
         arrowDown: "M6 13l6 6 6-6 M12 19V5",
+        hideDone: "M4 6l2 2 3-4 M12 6h8 M4 13h.01 M12 13h8 M4 20h.01 M12 20h8",
         table: "M4 5h16v14H4z M4 10h16 M4 14.5h16 M12 5v14",
         alignLeft: "M4 6h16 M4 12h10 M4 18h13",
         alignCenter: "M4 6h16 M7 12h10 M5.5 18h13",

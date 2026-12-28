@@ -1,4 +1,5 @@
 #include "markdownrenderer.h"
+#include "htmltags.h"
 #include "notestore.h"
 #include "colorscheme.h"
 
@@ -88,6 +89,9 @@ const QChar kLineBreak(0xE006); // line break inside a list item
 const QChar kQuoteSplit(0xE007); // keeps two quotes separated by a blank line apart
 const QChar kEmbedOpen(0xE008), kEmbedPath(0xE009); // embedded note: open line carries its path
 const QChar kEmbedClose(0xE00A);
+// HTML is converted before Qt sees it (see htmltags.h)
+const QTextDocument::MarkdownFeatures kDialect =
+    QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML;
 const QChar kTaskOpen(0xE00B), kTaskClose(0xE00C); // source ordinal of a task
 const int kTaskOrdinal = QTextFormat::UserProperty + 3;
 const int kEmbedFrame = QTextFormat::UserProperty + 4;
@@ -369,6 +373,15 @@ void MarkdownRenderer::setFolded(const QStringList &keys)
     emit foldedChanged();
 }
 
+void MarkdownRenderer::setHideDone(bool on)
+{
+    if (on == m_hideDone)
+        return;
+    m_hideDone = on;
+    m_timer.start(0);
+    emit hideDoneChanged();
+}
+
 void MarkdownRenderer::setContentWidth(qreal w)
 {
     if (qFuzzyCompare(w, m_width) || w <= 0)
@@ -423,13 +436,18 @@ QString MarkdownRenderer::transformInline(const QString &segment, const QString 
     // relative image paths -> absolute file URLs
     s = replaceAll(s, imageRe, [&fromPath](const QRegularExpressionMatch &m) {
         const QString dest = m.captured(2);
+        // Qt leaves out pictures without a description
+        QString alt = m.captured(1);
+        if (alt.trimmed().isEmpty())
+            alt = QStringLiteral("image");
+        const QString asIs = QStringLiteral("![%1](%2%3)").arg(alt, dest, m.captured(3));
         if (QUrl(dest).scheme().size() > 1 || !s_store)
-            return m.captured(0);
+            return asIs;
         const QString path = s_store->resolveRelative(dest, fromPath);
         if (!QFileInfo(path).isFile())
-            return m.captured(0);
-        return QStringLiteral("![%1](%2)").arg(m.captured(1),
-                                                QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded));
+            return asIs;
+        return QStringLiteral("![%1](%2%3)")
+            .arg(alt, QUrl::fromLocalFile(path).toString(QUrl::FullyEncoded), m.captured(3));
     });
 
     s = replaceAll(s, markRe, [](const QRegularExpressionMatch &m) {
@@ -533,6 +551,7 @@ QString MarkdownRenderer::preprocess(const QString &md)
         static const QRegularExpression taskRe(
             QStringLiteral("^(\\s*(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+\\[(?: |x|X)\\])(?=\\s|$)"));
         int taskOrdinal = 0;
+        const QSet<int> finished = m_hideDone && !m_export ? NoteStore::doneLines(lines) : QSet<int>();
         for (int i = 0; i < start; ++i)
             if (taskRe.match(lines[i]).hasMatch())
                 ++taskOrdinal;
@@ -593,7 +612,7 @@ QString MarkdownRenderer::preprocess(const QString &md)
                     foldLevel = level;
                 continue;
             }
-            if (foldLevel > 0)
+            if (foldLevel > 0 || finished.contains(i))
                 continue;
             kept << line;
         }
@@ -612,6 +631,8 @@ QString MarkdownRenderer::preprocess(const QString &md)
             }
         }
     }
+
+    lines = HtmlTags::toMarkdown(lines);
 
     static const QRegularExpression listItemRe(QStringLiteral("^\\s*([-*+]|\\d+[.)])\\s"));
     QStringList out;
@@ -879,9 +900,23 @@ void MarkdownRenderer::style(QTextDocument *doc) const
             const QTextCharFormat cf = f.charFormat();
             if (cf.isImageFormat()) {
                 QTextImageFormat img = cf.toImageFormat();
+                // <img width>
+                int wanted = 0;
+                if (const QString t = img.stringProperty(QTextFormat::ImageTitle); t.startsWith(QLatin1String("w="))) {
+                    wanted = t.endsWith(QLatin1Char('%')) ? int(m_width * t.mid(2, t.size() - 3).toInt() / 100) : t.mid(2).toInt();
+                    img.clearProperty(QTextFormat::ImageTitle);
+                    // kept even if the size below isn't known yet (pictures on the web)
+                    img.setWidth(qMin<qreal>(wanted, qMax<qreal>(100, m_width)));
+                    QTextCursor ic(doc);
+                    ic.setPosition(f.position());
+                    ic.setPosition(f.position() + f.length(), QTextCursor::KeepAnchor);
+                    ic.setCharFormat(img);
+                }
                 const QUrl url(img.name());
                 const QString file = url.isLocalFile() ? url.toLocalFile() : img.name();
                 QSize sz = QImageReader(file).size();
+                if (sz.isValid() && wanted > 0)
+                    sz = QSize(wanted, qMax(1, int(qreal(sz.height()) * wanted / qMax(1, sz.width()))));
                 if (sz.isValid()) {
                     qreal maxW = qMax<qreal>(100, m_width);
                     // in a table, each column gets an equal share of the width
@@ -998,6 +1033,28 @@ void MarkdownRenderer::style(QTextDocument *doc) const
             c.setPosition(at + 2, QTextCursor::KeepAnchor);
         c.insertText(QString(QChar::LineSeparator));
     }
+
+    // paragraphs centred or right-aligned with HTML
+    for (const QChar mark : {HtmlTags::AlignCenter, HtmlTags::AlignRight})
+        for (QTextCursor c = doc->find(QString(mark)); !c.isNull(); c = doc->find(QString(mark), c)) {
+            // Qt Quick puts a paragraph's first picture at the left edge unless
+            // there's text before it: a space, too small to see
+            // (a picture as wide as the text has nowhere to go, and the space would push it down)
+            QTextCursor next(doc);
+            next.setPosition(c.selectionEnd());
+            next.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+            const QTextImageFormat pic = next.charFormat().toImageFormat();
+            if (pic.isValid() && pic.width() < m_width - 8) {
+                QTextCharFormat tiny;
+                tiny.setProperty(QTextFormat::FontPixelSize, 1);
+                c.insertText(QString(QChar::Nbsp), tiny);
+            } else {
+                c.removeSelectedText();
+            }
+            QTextBlockFormat bf;
+            bf.setAlignment(mark == HtmlTags::AlignCenter ? Qt::AlignHCenter : Qt::AlignRight);
+            c.mergeBlockFormat(bf);
+        }
 
     applySentinels(doc, kMarkOpen, kMarkClose, Highlight);
     applySentinels(doc, kTagOpen, kTagClose, Tag);
@@ -1215,7 +1272,7 @@ void MarkdownRenderer::render()
     if (!doc)
         return;
     loadColors();
-    doc->setMarkdown(preprocess(m_markdown), QTextDocument::MarkdownDialectGitHub);
+    doc->setMarkdown(preprocess(m_markdown), kDialect);
     style(doc);
     emit rendered();
 }
@@ -1227,7 +1284,7 @@ void MarkdownRenderer::renderExport(QTextDocument *doc, bool light)
     m_export = true;
     m_folded.clear(); // everything shows in an export
     light ? loadLightColors() : loadColors();
-    doc->setMarkdown(preprocess(m_markdown), QTextDocument::MarkdownDialectGitHub);
+    doc->setMarkdown(preprocess(m_markdown), kDialect);
     style(doc);
     QTextFrameFormat root = doc->rootFrame()->frameFormat();
     root.setBackground(bgColor);

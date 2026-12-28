@@ -17,6 +17,8 @@ class MarkdownHighlighter : public QSyntaxHighlighter
     Q_PROPERTY(bool livePreview READ livePreview WRITE setLivePreview NOTIFY livePreviewChanged)
     Q_PROPERTY(QString notePath READ notePath WRITE setNotePath NOTIFY notePathChanged)
     Q_PROPERTY(qreal contentWidth READ contentWidth WRITE setContentWidth NOTIFY contentWidthChanged)
+    // finished tasks are hidden, except the line with the caret
+    Q_PROPERTY(bool hideDone READ hideDone WRITE setHideDone NOTIFY hideDoneChanged)
     Q_PROPERTY(QStringList folded READ folded WRITE setFolded NOTIFY foldedChanged)
 
 public:
@@ -37,6 +39,12 @@ public:
     qreal contentWidth() const { return m_contentWidth; }
     void setContentWidth(qreal w);
     QStringList folded() const { return m_folded; }
+    bool hideDone() const { return m_hideDone; }
+    void setHideDone(bool on);
+    // for a caret that landed on a hidden task: the nearest line that shows, going
+    // forwards or backwards; -1 if the position isn't on one
+    Q_INVOKABLE int skipDone(int pos, bool forwards) const;
+    Q_INVOKABLE bool isDoneHidden(int pos) const;
     void setFolded(const QStringList &keys);
 
     // Live preview: lines touched by [start, end] show their raw Markdown
@@ -70,6 +78,7 @@ signals:
     void notePathChanged();
     void contentWidthChanged();
     void foldedChanged();
+    void hideDoneChanged();
     void layoutChanged();
 
 protected:
@@ -101,6 +110,8 @@ private:
     QString m_notePath;
     qreal m_contentWidth = 600;
     QStringList m_folded;
+    bool m_hideDone = false;
+    QSet<int> m_doneHidden; // of the hidden lines, the finished tasks
     QVector<Hide> m_hides;
     bool m_hrLine = false;
     QString m_imageSpec;

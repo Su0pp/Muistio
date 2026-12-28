@@ -1114,6 +1114,87 @@ int NoteStore::taskCharPos(const QString &text, int ordinal) const
     return ordinal >= 0 && ordinal < tasks.size() ? tasks[ordinal].markPos : -1;
 }
 
+QVariantMap NoteStore::taskStats(const QString &text) const
+{
+    const QVector<Task> tasks = parseTasks(text);
+    const auto done = std::count_if(tasks.cbegin(), tasks.cend(), [](const Task &t) { return t.done; });
+    return {{"done", int(done)}, {"total", int(tasks.size())}};
+}
+
+QVariantList NoteStore::setAllTasks(const QString &text, int heading, bool done) const
+{
+    int from = 0, to = int(text.size());
+    if (heading >= 0) {
+        const QVariantList heads = outline(text);
+        if (heading >= heads.size())
+            return {};
+        const QVariantMap h = heads[heading].toMap();
+        from = h.value(QStringLiteral("pos")).toInt();
+        for (int i = heading + 1; i < heads.size(); ++i) {
+            const QVariantMap next = heads[i].toMap();
+            if (next.value(QStringLiteral("level")).toInt() <= h.value(QStringLiteral("level")).toInt()) {
+                to = next.value(QStringLiteral("pos")).toInt();
+                break;
+            }
+        }
+    }
+    QVariantList out;
+    const QVector<Task> tasks = parseTasks(text);
+    for (const Task &t : tasks)
+        if (t.markPos >= from && t.markPos < to && t.done != done)
+            out << QVariantMap{{"start", t.markPos}, {"length", 1},
+                               {"replacement", done ? QStringLiteral("x") : QStringLiteral(" ")}};
+    return out;
+}
+
+QSet<int> NoteStore::doneLines(const QStringList &lines)
+{
+    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
+    static const QRegularExpression taskRe(QStringLiteral("^\\s*(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+\\[( |x|X)\\](?=\\s|$)"));
+    const auto indentOf = [](const QString &l) {
+        int n = 0;
+        for (const QChar c : l) {
+            if (c == QLatin1Char(' '))
+                ++n;
+            else if (c == QLatin1Char('\t'))
+                n += 4;
+            else
+                return n;
+        }
+        return -1; // blank
+    };
+    QSet<int> out;
+    bool inFence = false;
+    for (int i = 0; i < lines.size(); ++i) {
+        if (fenceRe.match(lines[i]).hasMatch())
+            inFence = !inFence;
+        if (inFence)
+            continue;
+        const auto m = taskRe.match(lines[i]);
+        if (!m.hasMatch() || m.captured(1) == QLatin1String(" "))
+            continue;
+        const int indent = indentOf(lines[i]);
+        int end = i + 1; // after the last line that belongs to it
+        bool open = false;
+        for (int j = i + 1; j < lines.size(); ++j) {
+            const int in = indentOf(lines[j]);
+            if (in < 0)
+                continue; // blank: only if more of the item follows
+            if (in <= indent)
+                break;
+            const auto t = taskRe.match(lines[j]);
+            open = open || (t.hasMatch() && t.captured(1) == QLatin1String(" "));
+            end = j + 1;
+        }
+        if (open)
+            continue;
+        for (int j = i; j < end; ++j)
+            out.insert(j);
+        i = end - 1;
+    }
+    return out;
+}
+
 // A line of Markdown as plain text, for lists of tasks and headings
 QString NoteStore::plainText(QString s)
 {

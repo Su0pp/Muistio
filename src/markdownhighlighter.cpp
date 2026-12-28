@@ -694,6 +694,32 @@ QVariantList MarkdownHighlighter::decorations() const
     return out;
 }
 
+void MarkdownHighlighter::setHideDone(bool on)
+{
+    if (on == m_hideDone)
+        return;
+    m_hideDone = on;
+    applyFolds();
+    emit hideDoneChanged();
+}
+
+bool MarkdownHighlighter::isDoneHidden(int pos) const
+{
+    return document() && m_doneHidden.contains(document()->findBlock(pos).blockNumber());
+}
+
+int MarkdownHighlighter::skipDone(int pos, bool forwards) const
+{
+    if (!isDoneHidden(pos))
+        return -1;
+    const QTextBlock from = document()->findBlock(pos);
+    for (const bool ahead : {forwards, !forwards}) // the other way if there's nothing left
+        for (QTextBlock b = ahead ? from.next() : from.previous(); b.isValid(); b = ahead ? b.next() : b.previous())
+            if (!m_hiddenBlocks.contains(b.blockNumber()))
+                return b.position() + qMin(pos - from.position(), b.length() - 1);
+    return -1;
+}
+
 void MarkdownHighlighter::applyFolds()
 {
     // Qt Quick's text renderer crashes on invisible blocks, so folded lines are
@@ -731,6 +757,14 @@ void MarkdownHighlighter::applyFolds()
                 foldLevel = level;
         }
     }
+    m_doneHidden.clear();
+    if (m_live && m_hideDone) {
+        m_doneHidden = NoteStore::doneLines(doc->toPlainText().split(QLatin1Char('\n')));
+        m_doneHidden.subtract(hidden);
+        // the line being edited stays until the caret leaves it
+        m_doneHidden.remove(doc->findBlock(m_caret).blockNumber());
+        hidden.unite(m_doneHidden);
+    }
     if (hidden == m_hiddenBlocks)
         return;
     QSet<int> changed = hidden;
@@ -739,12 +773,16 @@ void MarkdownHighlighter::applyFolds()
         if (m_hiddenBlocks.contains(n))
             changed.remove(n);
     m_hiddenBlocks = hidden;
+    // as one change: otherwise the view lays everything out again for each line
+    QTextCursor group(doc);
+    group.beginEditBlock();
     collapseEmptyHidden();
     for (int n : std::as_const(changed)) {
         const QTextBlock b = doc->findBlockByNumber(n);
         if (b.isValid())
             rehighlightBlock(b);
     }
+    group.endEditBlock();
     emit layoutChanged();
 }
 
@@ -1014,7 +1052,7 @@ QString MarkdownHighlighter::foldHiding(int pos) const
     if (!doc)
         return {};
     QTextBlock b = doc->findBlock(pos);
-    if (!b.isValid() || !m_hiddenBlocks.contains(b.blockNumber()))
+    if (!b.isValid() || !m_hiddenBlocks.contains(b.blockNumber()) || m_doneHidden.contains(b.blockNumber()))
         return {};
     // walk back to the visible heading that folds this block
     for (QTextBlock p = b.previous(); p.isValid(); p = p.previous()) {

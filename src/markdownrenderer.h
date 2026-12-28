@@ -19,6 +19,8 @@ class MarkdownRenderer : public QObject
     Q_PROPERTY(int baseFontSize READ baseFontSize WRITE setBaseFontSize NOTIFY baseFontSizeChanged)
     Q_PROPERTY(qreal contentWidth READ contentWidth WRITE setContentWidth NOTIFY contentWidthChanged)
     Q_PROPERTY(QStringList folded READ folded WRITE setFolded NOTIFY foldedChanged)
+    // leaves out finished tasks
+    Q_PROPERTY(bool hideDone READ hideDone WRITE setHideDone NOTIFY hideDoneChanged)
     // off in the link preview, where nothing folds
     Q_PROPERTY(bool foldArrows MEMBER m_foldArrows)
     Q_PROPERTY(bool strictLineBreaks READ strictLineBreaks WRITE setStrictLineBreaks NOTIFY strictLineBreaksChanged)
@@ -40,6 +42,8 @@ public:
     void setContentWidth(qreal w);
     QStringList folded() const { return m_folded; }
     void setFolded(const QStringList &keys);
+    bool hideDone() const { return m_hideDone; }
+    void setHideDone(bool on);
     bool strictLineBreaks() const { return m_strict; }
     void setStrictLineBreaks(bool on) { if (on == m_strict) return; m_strict = on; m_timer.start(0); emit strictLineBreaksChanged(); }
 
@@ -74,6 +78,7 @@ signals:
     void baseFontSizeChanged();
     void contentWidthChanged();
     void foldedChanged();
+    void hideDoneChanged();
     void strictLineBreaksChanged();
     void rendered();
 
@@ -96,6 +101,7 @@ private:
     QStringList m_folded;
     bool m_strict = false;
     bool m_foldArrows = true;
+    bool m_hideDone = false;
     mutable QVariantList m_quoteRanges;
     mutable QVariantList m_embedRanges;
     QStringList m_headingKeys;

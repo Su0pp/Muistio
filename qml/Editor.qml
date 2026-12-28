@@ -105,6 +105,42 @@ Item {
     }
     function unfoldAll() { folded = []; saveFolds() }
 
+    // ------------------------------------------------- checklist tools
+    property int tasksDone: 0
+    property int tasksTotal: 0
+    property bool hideDone: false       // finished tasks aren't shown; remembered per note
+    function hideDoneKey() { return foldSettingKey().replace(/^folds/, "hideDone") }
+    function setHideDone(on) {
+        if (hideDone === on || path === "") return
+        hideDone = on
+        NoteStore.setSetting(hideDoneKey(), on)
+    }
+    // ticks or unticks a section (index in headings), or the whole note with -1
+    function setAllTasks(heading, done) {
+        const edits = NoteStore.setAllTasks(area.text, heading, done)
+        if (edits.length === 0) {
+            message(done ? qsTr("Everything is already ticked") : qsTr("Nothing is ticked"))
+            return
+        }
+        hl.replaceRanges(edits, area.cursorPosition)
+        previewText = area.text
+        undoText = area.text
+        undoPath = path
+        const n = edits.length
+        undoableMessage(done ? (n === 1 ? qsTr("Ticked 1 task") : qsTr("Ticked %1 tasks").arg(n))
+                             : (n === 1 ? qsTr("Unticked 1 task") : qsTr("Unticked %1 tasks").arg(n)))
+    }
+    // the message's Undo: only if nothing has been changed since
+    property string undoText: ""
+    property string undoPath: ""
+    function undoLast() {
+        if (undoPath !== path || undoText !== area.text) { message(qsTr("The note has changed since. Ctrl+Z undoes step by step")); return }
+        area.undo()
+        previewText = area.text
+    }
+    // the section the caret (or the top of the reading view) is in
+    function setSectionTasks(done) { updateActiveHeading(); setAllTasks(activeHeading, done) }
+
     // ------------------------------------------------------ attachments
     function pasteAttachment() {
         const t = NoteStore.pasteClipboardAttachment(path)
@@ -191,6 +227,7 @@ Item {
     signal requestDelete(string path)
     signal requestNewNote()
     signal message(string text)
+    signal undoableMessage(string text)
     signal linkActivated(string link)
     signal toggleLinks()
     property bool linksShown: false
@@ -202,6 +239,9 @@ Item {
 
     function updateOutline() {
         headings = path === "" ? [] : NoteStore.outline(area.text)
+        const st = NoteStore.taskStats(path === "" ? "" : area.text)
+        tasksDone = st.done
+        tasksTotal = st.total
         updateActiveHeading()
     }
     function updateActiveHeading() {
@@ -252,6 +292,7 @@ Item {
         return false
     }
     Timer { id: outlineTimer; interval: 300; onTriggered: { ed.updateOutline(); if (ed.mode === "live") hl.applyFolds() } }
+    Timer { id: foldTimer; interval: 150; onTriggered: if (ed.mode === "live") hl.applyFolds() }
     Timer { id: decoTimer; interval: 90; onTriggered: { ed.decos = ed.mode === "live" ? hl.decorations() : []; ed.bumpLayout() } }
     Timer { id: spellTimer; interval: 60; onTriggered: { ed.spellMarks = hl.misspellings(); ed.bumpLayout() } }
     Connections {
@@ -340,6 +381,10 @@ Item {
     // open the folded sections around a position, so it can be shown
     property int pendingTask: -1
     function unfoldAround(pos) {
+        if (hideDone) {
+            const from = area.text.lastIndexOf("\n", pos - 1) + 1
+            if (hl.isDoneHidden(pos) || /^\s*(>\s?)*([-*+]|\d+[.)])\s+\[[xX]\]/.test(area.text.substring(from, from + 200))) setHideDone(false)
+        }
         const f = folded.slice()
         let level = 7
         for (let i = headings.length - 1; i >= 0; --i) {
@@ -495,6 +540,9 @@ Item {
         updateStats()
         updateOutline()
         loadFolds()
+        const hd = NoteStore.setting(hideDoneKey(), false)
+        hideDone = hd === true || hd === "true"
+        hl.applyFolds()
         refreshDecos()
         acActive = false
         if (findBar.visible) Qt.callLater(() => runFind(0, true))
@@ -674,6 +722,14 @@ Item {
         }
 
         IconButton {
+            visible: ed.showNote && (ed.tasksTotal > 0 || ed.hideDone)
+            icon: "hideDone"
+            checked: ed.hideDone
+            tooltip: ed.hideDone ? qsTr("Show %1 finished tasks (Ctrl+Shift+K)").arg(ed.tasksDone) : qsTr("Hide finished tasks (Ctrl+Shift+K)")
+            onClicked: ed.setHideDone(!ed.hideDone)
+        }
+
+        IconButton {
             visible: ed.showNote
             icon: "panelRight"
             checked: ed.linksShown
@@ -714,6 +770,16 @@ Item {
             tooltip: qsTr("More")
             onClicked: moreMenu.popup(this, 0, height + 4)
         }
+    }
+
+    MMenu {
+        id: taskMenu
+        property int heading: -1
+        readonly property var head: heading >= 0 && heading < ed.headings.length ? ed.headings[heading] : ({ done: 0, total: 0 })
+        MAction { text: qsTr("Tick the whole section"); iconName: "task"; hidden: taskMenu.head.done >= taskMenu.head.total; onTriggered: ed.setAllTasks(taskMenu.heading, true) }
+        MAction { text: qsTr("Untick the whole section"); iconName: "undo"; hidden: !(taskMenu.head.done > 0); onTriggered: ed.setAllTasks(taskMenu.heading, false) }
+        MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
+        MAction { text: ed.hideDone ? qsTr("Show finished tasks") : qsTr("Hide finished tasks"); iconName: "hideDone"; onTriggered: ed.setHideDone(!ed.hideDone) }
     }
 
     MMenu {
@@ -892,6 +958,7 @@ Item {
                 notePath: ed.path
                 contentWidth: area.width
                 folded: ed.folded
+                hideDone: ed.hideDone
                 onLayoutChanged: { ed.bumpLayout(); ed.refreshDecos() }
                 onSpellingChanged: spellTimer.restart()
             }
@@ -1051,6 +1118,8 @@ Item {
                         fontSize: Math.max(11, Prefs.fontSize - 3)
                         x: Math.min(end.x + 14, area.width - width)
                         y: end.y + (end.height - height) / 2 + 1
+                        clickable: visible
+                        onClicked: { taskMenu.heading = ed.headings.findIndex(h => h.pos === deco.modelData.pos); taskMenu.popup(this, 0, height + 6) }
                     }
                     // fold arrow in the left margin
                     Item {
@@ -1136,7 +1205,15 @@ Item {
             }
 
             onCursorRectangleChanged: if (activeFocus) flick.ensureVisible(cursorRectangle)
+            property int lastCaret: 0
             onCursorPositionChanged: {
+                // finished tasks that are hidden: step over them
+                if (ed.hideDone && ed.mode === "live" && !ed.loading) {
+                    const to = selectionStart === selectionEnd ? hl.skipDone(cursorPosition, cursorPosition >= lastCaret) : -1
+                    if (to >= 0) { cursorPosition = to; return }
+                    foldTimer.restart()     // a line that was being edited can hide now
+                }
+                lastCaret = cursorPosition
                 hl.setCaret(cursorPosition)
                 Qt.callLater(ed.updateAutocomplete)
                 ed.updateActiveHeading()
@@ -1410,6 +1487,8 @@ Item {
         onLinkActivated: (link) => ed.linkActivated(link)
         onToggleTask: (ordinal) => ed.toggleTaskAt(ordinal)
         folded: ed.folded
+        hideDone: ed.hideDone
+        onSectionMenu: (heading, anchor) => { taskMenu.heading = heading; taskMenu.popup(anchor, 0, anchor.height + 6) }
         headings: ed.headings
         keyHandler: (event) => ed.handleAppKey(event)
         onToggleFold: (key) => ed.toggleFold(key)

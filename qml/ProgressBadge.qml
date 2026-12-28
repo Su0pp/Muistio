@@ -10,6 +10,35 @@ Row {
     readonly property bool complete: total > 0 && done >= total
     readonly property real fraction: total > 0 ? done / total : 0
     spacing: 5
+    // set to make it a button (for the section's checklist menu)
+    property bool clickable: false
+    signal clicked()
+
+    Item {
+        width: 0; height: 0
+        visible: badge.clickable
+        Rectangle {
+            id: pill
+            x: -8
+            y: (badge.height - height) / 2
+            width: badge.width + 16
+            height: badge.height + 6
+            radius: height / 2
+            color: Theme.surfaceHi2
+            opacity: area.containsMouse ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 120 } }
+            z: -1
+        }
+        MouseArea {
+            id: area
+            x: pill.x; y: pill.y; width: pill.width; height: pill.height
+            enabled: badge.clickable
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: badge.clicked()
+        }
+        Tip { visible: area.containsMouse; text: qsTr("Tick or untick everything here") }
+    }
 
     Canvas {
         id: ring

@@ -407,6 +407,7 @@ ApplicationWindow {
             onRequestDelete: (path) => win.askDelete(path)
             onRequestNewNote: win.newNote(sidebar.selectedPath)
             onMessage: (text) => snack.show(text)
+            onUndoableMessage: (text) => snack.show(text, qsTr("Undo"), () => editor.undoLast())
             onLinkActivated: (link) => win.followLink(link, editor.path)
             linksShown: win.linksShown
             onToggleLinks: win.linksShown = !win.linksShown
@@ -612,6 +613,11 @@ ApplicationWindow {
             { title: qsTr("Table: delete row"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("deleteRow") },
             { title: qsTr("Table: delete column"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("deleteCol") },
             { title: qsTr("Paste as plain text"), icon: "paste", shortcut: "Ctrl+Shift+V", available: () => editor.canEdit, run: () => editor.pastePlain() },
+            { title: editor.hideDone ? qsTr("Show finished tasks in this note") : qsTr("Hide finished tasks in this note"), icon: "hideDone", shortcut: "Ctrl+Shift+K", available: () => editor.showNote && (editor.tasksTotal > 0 || editor.hideDone), run: () => editor.setHideDone(!editor.hideDone) },
+            { title: qsTr("Tick all tasks in this section"), icon: "task", available: () => editor.showNote && editor.tasksTotal > 0, run: () => editor.setSectionTasks(true) },
+            { title: qsTr("Untick all tasks in this section"), icon: "task", available: () => editor.showNote && editor.tasksDone > 0, run: () => editor.setSectionTasks(false) },
+            { title: qsTr("Tick all tasks in this note"), icon: "task", available: () => editor.showNote && editor.tasksTotal > 0, run: () => editor.setAllTasks(-1, true) },
+            { title: qsTr("Untick all tasks in this note"), icon: "task", available: () => editor.showNote && editor.tasksDone > 0, run: () => editor.setAllTasks(-1, false) },
             { title: qsTr("Show all tasks"), icon: "task", shortcut: "Ctrl+Shift+T", run: () => win.openTasks() },
             { title: qsTr("Open graph view"), icon: "graph", shortcut: "Ctrl+G", run: () => win.openGraph() },
             { title: qsTr("Show local graph"), icon: "graph", shortcut: "", run: () => win.showPanel("graph") },
@@ -679,6 +685,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+B"; onActivated: win.showPanel("links") }
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: win.showPanel("outline") }
     Shortcut { sequence: "Ctrl+P"; onActivated: palette.open() }
+    Shortcut { sequence: "Ctrl+Shift+K"; enabled: editor.showNote; onActivated: editor.setHideDone(!editor.hideDone) }
     Shortcut { sequence: "Ctrl+Alt+N"; onActivated: win.newFromTemplate(sidebar.selectedPath) }
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.openDaily(win.todayIso()) }
     Shortcut { sequence: "Ctrl+\\"; onActivated: win.sidebarShown = !win.sidebarShown }

@@ -34,6 +34,8 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 - Paste a screenshot or copied image, or drop files onto the editor: they're saved to an
   attachments folder and embedded.
 - Autosave, and reloading when a note changes on disk.
+- HTML in Markdown files, as READMEs often have: centred text, images with a width, badges, tables,
+  `<br>`, `<kbd>` and more.
 - Open any Markdown file from your file manager or the command line, even outside the notes folder.
 - **List editing**: Tab and Shift+Tab move an item a level together with the items under it, Alt+↑ and
   Alt+↓ move it past its neighbours, and numbered lists renumber themselves. With several lines
@@ -78,6 +80,9 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   text, `tag:`, `path:` or `file:`.
 - **Checklist progress**: how many tasks are done ("34 / 120"), next to headings, in the outline and
   next to notes in the sidebar.
+- **Checklist tools**: hide finished tasks (Ctrl+Shift+K, remembered per note), and click the progress
+  next to a heading to tick or untick that whole section. The command palette does the same for the
+  whole note.
 - **Export** (Ctrl+Shift+S) a note as **PDF** (A4 or Letter, with page numbers) or a single
   self-contained **HTML** file, looking like the reading view: in Muistio's colours, or light for
   printing. Embedded notes and pictures come along; front matter is left out.
@@ -168,6 +173,8 @@ configuring. Muistio finds Hunspell dictionaries in `/usr/share/hunspell`, `/usr
 `~/.local/share/hunspell`.
 
 **Optional**
+- Qt's SVG plugin, to show SVG pictures and badges in notes: `qt6-svg` on Arch, `libqt6svg6` on Debian
+  and Ubuntu, `qt6-qtsvg` on Fedora.
 - A monospace font such as JetBrains Mono or Fira Code, used for code if installed.
 - For wallpaper colours: [hyprpaper](https://github.com/hyprwm/hyprpaper) (through `hyprctl`), or a
   shell that writes its wallpaper to `~/.local/state/shell-new/`. Without either, Muistio uses
@@ -265,6 +272,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 | Keys | Action |
 |---|---|
 | Ctrl+N / Ctrl+Shift+N | New note / new folder |
+| Ctrl+Shift+K | Hide or show finished tasks |
 | Ctrl+Alt+N | New note from a template |
 | Ctrl+Shift+D | Today's daily note |
 | Ctrl+O | Quick switcher |
@@ -331,6 +339,7 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 | Path | What |
 |---|---|
 | `src/templates.*` | Filling in template placeholders |
+| `src/htmltags.*` | HTML in notes, converted to Markdown before rendering |
 | `src/trash.*` | Listing, restoring and deleting what's in the trash |
 | `src/texttools.*` | List and table editing, web page to Markdown conversion for pasting |
 | `src/notestore.*` | The notes folder: tree, file operations, index, links, tags, search, daily notes, settings |

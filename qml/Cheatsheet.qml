@@ -74,6 +74,7 @@ Popup {
     readonly property var shortcuts: [
         { group: qsTr("Notes") },
         { keys: "Ctrl+N", what: qsTr("New note") },
+        { keys: "Ctrl+Shift+K", what: qsTr("Hide or show finished tasks") },
         { keys: "Ctrl+Alt+N", what: qsTr("New note from a template") },
         { keys: "Ctrl+Shift+N", what: qsTr("New folder") },
         { keys: "Ctrl+Shift+D", what: qsTr("Today's daily note") },
