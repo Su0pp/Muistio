@@ -35,9 +35,11 @@ Row {
             enabled: badge.clickable
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: badge.clicked()
+            property bool wasClicked: false // the menu is open: no tooltip over it
+            onEntered: wasClicked = false
+            onClicked: { wasClicked = true; badge.clicked() }
         }
-        Tip { visible: area.containsMouse; text: qsTr("Tick or untick everything here") }
+        Tip { visible: area.containsMouse && !area.wasClicked; text: qsTr("Tick or untick everything here") }
     }
 
     Canvas {

@@ -607,6 +607,7 @@ ApplicationWindow {
             { title: qsTr("New tab"), icon: "plus", shortcut: "Ctrl+T", run: () => win.newTab() },
             { title: qsTr("Next tab"), icon: "chevron", shortcut: "Ctrl+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(1) },
             { title: qsTr("Previous tab"), icon: "chevronLeft", shortcut: "Ctrl+Shift+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(-1) },
+            { title: qsTr("Insert callout, or change its type"), icon: "info", available: () => editor.canEdit, run: () => editor.pickCallout() },
             { title: qsTr("Insert table"), icon: "table", available: () => editor.showNote, run: () => editor.insertTable() },
             { title: qsTr("Table: add row below"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("rowBelow") },
             { title: qsTr("Table: add column to the right"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("colRight") },

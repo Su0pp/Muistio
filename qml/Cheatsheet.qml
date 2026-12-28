@@ -57,6 +57,8 @@ Popup {
         { code: qsTr("Alt+Up / Alt+Down"), html: qsTr("move an item, line or table row") },
         { group: qsTr("Blocks") },
         { code: "> quote", html: "<i style='color:" + Theme.fgDim + "'>quote</i>" },
+        { code: "> [!tip] Title\n> text", html: qsTr("a callout: note, tip, warning, danger, question and more") },
+        { code: "> [!note]- Title", html: qsTr("a callout that starts collapsed (+ starts open)") },
         { code: "> a quote with *style*", html: qsTr("styles combine: an italic word inside a quote") },
         { code: "***bold italic***", html: "<b><i>bold italic</i></b>" },
         { code: "```lang\ncode\n```", html: "<span style='color:" + Theme.green + ";font-family:monospace'>code block</span>" },

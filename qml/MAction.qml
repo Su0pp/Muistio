@@ -6,4 +6,5 @@ Action {
     property string iconName
     property bool danger: false
     property bool hidden: false
+    property string iconColor        // a colour's name in Theme
 }

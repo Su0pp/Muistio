@@ -11,6 +11,7 @@ Item {
     readonly property real contentHeight: text.contentHeight
     property var embeds: []
     property var quotes: []
+    property var callouts: []
     property int layoutRev: 0
 
     signal linkActivated(string link)
@@ -67,6 +68,8 @@ Item {
                 }
             }
         }
+        CalloutCards { z: -1; view: text; callouts: card.callouts; layoutRev: card.layoutRev }
+        CalloutCards { front: true; view: text; callouts: card.callouts; layoutRev: card.layoutRev; interactive: false }
         Repeater {
             model: card.quotes
             delegate: Rectangle {
@@ -93,6 +96,7 @@ Item {
             onRendered: {
                 card.embeds = renderer.embedRanges()
                 card.quotes = renderer.quoteRanges()
+                card.callouts = renderer.calloutRanges()
                 Qt.callLater(() => card.layoutRev++)
             }
         }

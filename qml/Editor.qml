@@ -105,6 +105,20 @@ Item {
     }
     function unfoldAll() { folded = []; saveFolds() }
 
+    // ------------------------------------------------- callouts
+    readonly property var callouts: decos.filter(d => d.type === "callout")
+    function setCallout(type) {
+        if (mode === "read") setMode(lastEditMode)
+        applyEdit(TextTools.setCallout(area.text, area.selectionStart, area.selectionEnd, type))
+        Qt.callLater(() => area.forceActiveFocus())
+    }
+    // the list of types, for the callout at the caret or a new one
+    function pickCallout(anchor) {
+        calloutMenu.current = TextTools.calloutAt(area.text, area.cursorPosition)
+        if (anchor) calloutMenu.popup(anchor, 0, anchor.height + 8)
+        else calloutMenu.popup()
+    }
+
     // ------------------------------------------------- checklist tools
     property int tasksDone: 0
     property int tasksTotal: 0
@@ -773,6 +787,24 @@ Item {
     }
 
     MMenu {
+        id: calloutMenu
+        property string current
+        Instantiator {
+            model: TextTools.calloutTypes()
+            delegate: MAction {
+                required property var modelData
+                text: modelData.label
+                iconName: modelData.icon
+                iconColor: modelData.color
+                onTriggered: ed.setCallout(modelData.name)
+            }
+            onObjectAdded: (i, action) => calloutMenu.insertAction(i, action)
+            onObjectRemoved: (i, action) => calloutMenu.removeAction(action)
+        }
+        MAction { text: qsTr("Plain quote"); iconName: "undo"; hidden: calloutMenu.current === ""; onTriggered: ed.setCallout("") }
+    }
+
+    MMenu {
         id: taskMenu
         property int heading: -1
         readonly property var head: heading >= 0 && heading < ed.headings.length ? ed.headings[heading] : ({ done: 0, total: 0 })
@@ -1001,6 +1033,26 @@ Item {
                         }
                     }
                 }
+            }
+
+            // ---- callouts: a card behind the lines, icon and arrow on top
+            CalloutCards {
+                z: -1
+                visible: ed.mode === "live" && ed.showNote
+                view: area; callouts: ed.callouts; layoutRev: ed.layoutRev
+                padTop: 7; padBottom: 7
+            }
+            CalloutCards {
+                z: 5
+                front: true
+                iconMenu: true
+                visible: ed.mode === "live" && ed.showNote
+                view: area; callouts: ed.callouts; layoutRev: ed.layoutRev
+                padTop: 7; padBottom: 7
+                activeFirst: ed.activeFirst; activeLast: ed.activeLast
+                pixelSize: Prefs.fontSize
+                onToggle: (key) => ed.toggleFold(key)
+                onIconClicked: (pos, anchor) => { area.cursorPosition = pos; ed.pickCallout(anchor) }
             }
 
             // ---- live preview overlays: checkboxes, bullets, quote bars, rules, images, fold arrows
@@ -1604,6 +1656,7 @@ Item {
         }
         MAction { text: qsTr("Toggle checkbox"); iconName: "task"; onTriggered: area.toggleTask() }
         MAction { text: qsTr("Table…"); iconName: "table"; hidden: !editorMenu.onTable; onTriggered: Qt.callLater(() => tableMenu.popup()) }
+        MAction { text: qsTr("Callout…"); iconName: "info"; onTriggered: Qt.callLater(() => ed.pickCallout()) }
         MAction { text: qsTr("Insert table"); iconName: "table"; hidden: editorMenu.onTable; onTriggered: ed.insertTable() }
         MenuSeparator { contentItem: Rectangle { implicitHeight: 1; color: Theme.outline } }
         MAction { text: qsTr("Select all"); iconName: "selectAll"; enabled: area.length > 0; onTriggered: area.selectAll() }

@@ -1,5 +1,6 @@
 #include "markdownhighlighter.h"
 
+#include "callouts.h"
 #include "notestore.h"
 #include "colorscheme.h"
 #include "spellchecker.h"
@@ -297,12 +298,14 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
 {
     m_hides.clear();
     m_hrLine = false;
+    m_bareCallout = false;
     m_imageSpec.clear();
     m_embedTarget.clear();
     highlightImpl(text);
     const int n = currentBlock().blockNumber();
     // prose only: not in code blocks or front matter
-    if (currentBlockState() == Normal && previousBlockState() != InFence && previousBlockState() != InFrontMatter
+    if ((currentBlockState() == Normal || currentBlockState() == InCallout) && previousBlockState() != InFence && previousBlockState() != InFrontMatter
+        && previousBlockState() != InCalloutFence
         && !(m_live && m_hiddenBlocks.contains(n)))
         markMisspelled(text);
     else if (currentBlockUserData()) {
@@ -358,6 +361,11 @@ void MarkdownHighlighter::applyLive(const QString &text)
         setFormat(0, len, t);
         return;
     }
+    if (m_bareCallout) {
+        QTextCharFormat t;
+        t.setForeground(Qt::transparent);
+        setFormat(0, 1, t);
+    }
     for (const Hide &h : std::as_const(m_hides)) {
         for (int i = h.start; i < h.start + h.length && i < len; ++i) {
             QTextCharFormat f = format(i);
@@ -370,6 +378,17 @@ void MarkdownHighlighter::applyLive(const QString &text)
             // a small negative spacing cancels most of the 1px glyph's advance
             f.setFontLetterSpacing(i == h.start + h.length - 1 && h.gap > 0 ? h.gap : -0.45);
             setFormat(i, 1, f);
+        }
+    }
+    // nothing left to see (an empty task or quote line): keep the line's height
+    if (m_imageSpec.isEmpty() && m_embedTarget.isEmpty() && !m_bareCallout) {
+        int hidden = 0;
+        for (const Hide &h : std::as_const(m_hides))
+            hidden += h.length;
+        if (len > 0 && hidden >= text.trimmed().size() && hidden > 0) {
+            QTextCharFormat t;
+            t.setForeground(Qt::transparent);
+            setFormat(0, 1, t);
         }
     }
 }
@@ -408,7 +427,27 @@ void MarkdownHighlighter::highlightImpl(const QString &text)
         }
         return;
     }
-    setCurrentBlockState(Normal);
+    // callouts: a quote whose first line has a type
+    Callouts::Header callout;
+    if (Callouts::isQuoteLine(text)) {
+        const bool inside = previousBlockState() == InCallout || previousBlockState() == InCalloutFence;
+        const QString rest = Callouts::unquoted(text);
+        const bool fence = fenceRe.match(rest).hasMatch();
+        if (inside && (fence || previousBlockState() == InCalloutFence)) {
+            // code in a callout
+            const int start = len - int(rest.size());
+            setFormat(0, start, m_quoteMarker);
+            setFormat(start, len - start, fence ? m_fence : m_codeBlock);
+            addHide(0, start, 16);
+            setCurrentBlockState(fence == (previousBlockState() == InCalloutFence) ? InCallout : InCalloutFence);
+            return;
+        }
+        if (!inside && !Callouts::isQuoteLine(currentBlock().previous().text()))
+            callout = Callouts::parse(text);
+        setCurrentBlockState(callout.valid || inside ? InCallout : Normal);
+    } else {
+        setCurrentBlockState(Normal);
+    }
 
     if (auto m = fenceRe.match(text); m.hasMatch()) {
         setFormat(0, len, m_fence);
@@ -470,12 +509,40 @@ void MarkdownHighlighter::highlightImpl(const QString &text)
 
     int from = 0;
 
+    if (callout.valid) {
+        QTextCharFormat type = colored(ColorScheme::color(callout.type.color == QLatin1String("fgDim")
+                                                              ? "textDim" : callout.type.color.toLatin1().constData(), "#7aa2f7"));
+        type.setFontWeight(QFont::DemiBold);
+        setFormat(0, len, type);
+        setFormat(0, int(text.indexOf(QLatin1Char('['))), m_quoteMarker);
+        m_bareCallout = callout.title.isEmpty();
+        if (m_bareCallout)
+            addHide(1, len - 1); // the first character keeps the line's height
+        else
+            addHide(0, qMin(callout.prefix, len), 40); // room for the icon
+        highlightInline(text, qMin(callout.prefix, len));
+        return;
+    }
+
     // Block quotes
     if (auto m = quoteRe.match(text); m.hasMatch()) {
-        setFormat(0, len, m_quote);
+        if (currentBlockState() != InCallout) // a callout's text is ordinary text
+            setFormat(0, len, m_quote);
         setFormat(0, m.capturedLength(1), m_quoteMarker);
         addHide(0, m.capturedLength(1), 16);
         from = m.capturedEnd(1);
+        // a callout in a callout: its title in its own colour
+        static const QRegularExpression innerRe(QStringLiteral("^\\[!([^\\]]+)\\][+-]?\\s+(?=\\S)"));
+        if (currentBlockState() == InCallout && m.captured(1).count(QLatin1Char('>')) > 1)
+            if (const auto in = innerRe.match(text.mid(from)); in.hasMatch()) {
+                const QString color = Callouts::find(in.captured(1)).color;
+                QTextCharFormat type = colored(ColorScheme::color(
+                    color == QLatin1String("fgDim") ? "textDim" : color.toLatin1().constData(), "#7aa2f7"));
+                type.setFontWeight(QFont::DemiBold);
+                setFormat(from, len - from, type);
+                addHide(from, int(in.capturedLength()));
+                from += int(in.capturedLength());
+            }
     }
 
     // Lists and tasks (matched after any quote prefix)
@@ -677,7 +744,8 @@ QVariantList MarkdownHighlighter::decorations() const
         }
         int from = 0;
         if (const auto m = quoteRe.match(text); m.hasMatch()) {
-            out << QVariantMap{{"type", "quote"}, {"pos", pos}, {"block", n},
+            if (b.userState() != InCallout && b.userState() != InCalloutFence)
+                out << QVariantMap{{"type", "quote"}, {"pos", pos}, {"block", n},
                                {"depth", m.captured(1).count(QLatin1Char('>'))}};
             from = m.capturedEnd(1);
         }
@@ -690,6 +758,21 @@ QVariantList MarkdownHighlighter::decorations() const
             else if (!m.captured(2).at(0).isDigit())
                 out << QVariantMap{{"type", "bullet"}, {"pos", markerPos}, {"block", n}};
         }
+    }
+    // callouts: a card behind their lines
+    const QStringList lines = doc->toPlainText().split(QLatin1Char('\n'));
+    const QVector<Callouts::Range> callouts = Callouts::find(lines);
+    for (const Callouts::Range &c : callouts) {
+        const QTextBlock first = doc->findBlockByNumber(c.first);
+        if (!first.isValid() || m_hiddenBlocks.contains(c.first))
+            continue;
+        const bool collapsed = c.collapsed(m_folded);
+        const QTextBlock last = collapsed ? first : doc->findBlockByNumber(c.last);
+        out << QVariantMap{{"type", "callout"}, {"pos", first.position()}, {"block", c.first},
+                           {"start", first.position()}, {"end", last.position() + last.length() - 1},
+                           {"color", c.header.type.color}, {"icon", c.header.type.icon},
+                           {"label", c.header.title.isEmpty() ? c.header.type.label : QString()},
+                           {"key", c.header.fold.isNull() ? QString() : c.key}, {"collapsed", collapsed}};
     }
     return out;
 }
@@ -756,6 +839,18 @@ void MarkdownHighlighter::applyFolds()
             if (isHeading && m_folded.contains(key))
                 foldLevel = level;
         }
+    }
+    m_calloutHidden.clear();
+    if (m_live) {
+        const QStringList lines = doc->toPlainText().split(QLatin1Char('\n'));
+        const QVector<Callouts::Range> callouts = Callouts::find(lines);
+        for (const Callouts::Range &c : callouts)
+            if (c.collapsed(m_folded))
+                for (int n = c.first + 1; n <= c.last; ++n)
+                    if (!hidden.contains(n)) {
+                        hidden.insert(n);
+                        m_calloutHidden.insert(n, c.key);
+                    }
     }
     m_doneHidden.clear();
     if (m_live && m_hideDone) {
@@ -890,6 +985,7 @@ QVector<MarkdownHighlighter::Word> MarkdownHighlighter::misspelled(const QString
         "|<[^>\\n]+>"                                     // HTML tags
         "|\\[\\^[^\\]]*\\]"                                // footnote references
         "|^\\s*(?:[-*+]|\\d+[.)])\\s+\\[[ xX]\\]"           // task boxes
+        "|^\\s*>\\s*\\[![^\\]\\n]*\\][+-]?"                   // callout types
     ));
     static const QRegularExpression wordRe(QStringLiteral("[\\p{L}][\\p{L}\\p{M}'\\x{2019}]*(?:-[\\p{L}\\p{M}]+)*"));
     QVector<bool> skip(text.size(), false);
@@ -1007,7 +1103,7 @@ QVariantMap MarkdownHighlighter::misspelledAt(int pos) const
     if (!doc)
         return {};
     const QTextBlock b = doc->findBlock(pos);
-    if (!b.isValid() || b.userState() != Normal)
+    if (!b.isValid() || (b.userState() != Normal && b.userState() != InCallout))
         return {};
     for (const Word &w : misspelled(b.text(), -1)) {
         const int start = b.position() + w.start;
@@ -1054,6 +1150,8 @@ QString MarkdownHighlighter::foldHiding(int pos) const
     QTextBlock b = doc->findBlock(pos);
     if (!b.isValid() || !m_hiddenBlocks.contains(b.blockNumber()) || m_doneHidden.contains(b.blockNumber()))
         return {};
+    if (m_calloutHidden.contains(b.blockNumber()))
+        return m_calloutHidden.value(b.blockNumber());
     // walk back to the visible heading that folds this block
     for (QTextBlock p = b.previous(); p.isValid(); p = p.previous()) {
         if (m_hiddenBlocks.contains(p.blockNumber()))

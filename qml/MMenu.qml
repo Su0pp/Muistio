@@ -42,7 +42,7 @@ Menu {
                 anchors.verticalCenter: parent.verticalCenter
                 name: item.iconKey
                 visible: item.iconKey !== ""
-                color: item.danger ? Theme.red : Theme.fgDim
+                color: item.danger ? Theme.red : item.action && item.action.iconColor ? Theme[item.action.iconColor] : Theme.fgDim
                 size: 18
             }
             Text {

@@ -86,7 +86,8 @@ protected:
 
 private:
     void collapseEmptyHidden();
-    enum State { Normal = 0, InFence = 1, InFrontMatter = 2 };
+    enum State { Normal = 0, InFence = 1, InFrontMatter = 2, InCallout = 3, InCalloutFence = 4 };
+    bool m_bareCallout = false; // a callout's first line without a title: the view writes one
 
     struct Hide { int start; int length; qreal gap; };
     void addHide(int start, int length, qreal gap = 0) { m_hides.append({start, length, gap}); }
@@ -111,6 +112,7 @@ private:
     qreal m_contentWidth = 600;
     QStringList m_folded;
     bool m_hideDone = false;
+    QHash<int, QString> m_calloutHidden; // lines of collapsed callouts, with the key that opens them
     QSet<int> m_doneHidden; // of the hidden lines, the finished tasks
     QVector<Hide> m_hides;
     bool m_hrLine = false;

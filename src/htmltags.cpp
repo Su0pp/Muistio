@@ -353,8 +353,9 @@ QStringList toMarkdown(const QStringList &lines)
                 fence = ch;
             else if (fence == ch)
                 fence = QChar();
-        } else if (!fence.isNull() || (!line.isEmpty() && line.at(0) >= QChar(0xE008) && line.at(0) <= QChar(0xE00A))) {
-            flush(); // code, and the marks around embedded notes
+        } else if (!fence.isNull() || (!line.isEmpty() && ((line.at(0) >= QChar(0xE008) && line.at(0) <= QChar(0xE00A))
+                                           || line.at(0) == QChar(0xE012) || line.at(0) == QChar(0xE014)))) {
+            flush(); // code, and the marks around embedded notes and callouts
             keep(line);
         } else {
             chunk << line;

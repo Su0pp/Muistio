@@ -40,6 +40,7 @@ Segmented 1.0 Segmented.qml
 ExportDialog 1.0 ExportDialog.qml
 ProgressBadge 1.0 ProgressBadge.qml
 TasksView 1.0 TasksView.qml
+CalloutCards 1.0 CalloutCards.qml
 TrashDialog 1.0 TrashDialog.qml
 LinkPreview 1.0 LinkPreview.qml
 GraphChip 1.0 GraphChip.qml

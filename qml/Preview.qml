@@ -13,6 +13,7 @@ Item {
     property var folded: []
     property var keyHandler: null
     property var quotes: []
+    property var callouts: []
     property var embeds: []
     property var headings: []      // for checklist progress next to them
     property var headingPos: []
@@ -136,6 +137,9 @@ Item {
             onWidthChanged: Qt.callLater(() => pv.layoutRev++)
             onContentHeightChanged: Qt.callLater(() => pv.layoutRev++)
 
+            CalloutCards { z: -1; view: view; callouts: pv.callouts; layoutRev: pv.layoutRev }
+            CalloutCards { front: true; view: view; callouts: pv.callouts; layoutRev: pv.layoutRev; interactive: pv.interactive; onToggle: (key) => pv.toggleFold(key) }
+
             // embedded notes: a card behind the text
             Repeater {
                 model: pv.embeds
@@ -208,6 +212,7 @@ Item {
                 hideDone: pv.hideDone
                 onRendered: {
                     pv.quotes = renderer.quoteRanges()
+                    pv.callouts = renderer.calloutRanges()
                     pv.embeds = renderer.embedRanges()
                     pv.headingPos = renderer.headingPositions()
                     Qt.callLater(() => pv.layoutRev++)

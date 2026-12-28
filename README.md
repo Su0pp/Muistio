@@ -31,6 +31,9 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 - Tick checkboxes straight from the live preview or the reading view.
 - **Collapsible headings** in both the editor and the reading view, remembered per note. Folded
   sections collapse completely, blank lines included.
+- **Callouts**: coloured boxes for notes, tips, warnings and more, written as `> [!tip] Title` like in
+  Obsidian and on GitHub. Fourteen types, one inside another if you like, and collapsible with
+  `[!tip]-`. Add one from the right-click menu; click its icon to change the type.
 - Paste a screenshot or copied image, or drop files onto the editor: they're saved to an
   attachments folder and embedded.
 - Autosave, and reloading when a note changes on disk.
@@ -339,6 +342,7 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 | Path | What |
 |---|---|
 | `src/templates.*` | Filling in template placeholders |
+| `src/callouts.*` | Callout types, and finding them in a note |
 | `src/htmltags.*` | HTML in notes, converted to Markdown before rendering |
 | `src/trash.*` | Listing, restoring and deleting what's in the trash |
 | `src/texttools.*` | List and table editing, web page to Markdown conversion for pasting |

@@ -57,6 +57,8 @@ public:
     Q_INVOKABLE QVariantList headingPositions() const;
     // [{start, end}] document positions of each quote, for drawing the side bar
     Q_INVOKABLE QVariantList quoteRanges() const;
+    // callouts: [{start, end, color, icon, key, collapsed}]; key is empty if it doesn't fold
+    Q_INVOKABLE QVariantList calloutRanges() const { return m_calloutRanges; }
     Q_INVOKABLE QVariantList embedRanges() const { return m_embedRanges; }
     Q_INVOKABLE void refresh() { render(); }
     // where the task with this source ordinal is shown, or -1 (folded away)
@@ -103,6 +105,9 @@ private:
     bool m_foldArrows = true;
     bool m_hideDone = false;
     mutable QVariantList m_quoteRanges;
+    mutable QVariantList m_calloutRanges;
+    QVariantList m_callouts; // the ones in the text being rendered, by number
+    QStringList expandCallouts(const QStringList &lines);
     mutable QVariantList m_embedRanges;
     QStringList m_headingKeys;
 };

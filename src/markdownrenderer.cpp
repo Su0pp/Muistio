@@ -1,4 +1,5 @@
 #include "markdownrenderer.h"
+#include "callouts.h"
 #include "htmltags.h"
 #include "notestore.h"
 #include "colorscheme.h"
@@ -26,7 +27,7 @@ NoteStore *MarkdownRenderer::s_store = nullptr;
 namespace {
 // Current palette (Tokyo Night, or turned towards the wallpaper by ColorScheme)
 QColor fg, fgDim, muted, blue, cyan, purple, green, orange, yellow, surface, codeBg, quoteBg, outline,
-    boxBorder, bgColor;
+    boxBorder, bgColor, red;
 
 QColor alpha(QColor c, int a)
 {
@@ -46,6 +47,7 @@ void loadLightColors()
     green = QColor("#3f6d2a");
     orange = QColor("#a0521c");
     yellow = QColor("#8f5e15");
+    red = QColor("#a8324a");
     surface = QColor("#eef0f6");
     codeBg = QColor("#f3f4f8");
     outline = QColor("#c9cddc");
@@ -65,6 +67,7 @@ void loadColors()
     green = ColorScheme::color("green", "#9ece6a");
     orange = ColorScheme::color("orange", "#ff9e64");
     yellow = ColorScheme::color("yellow", "#e0af68");
+    red = ColorScheme::color("red", "#f7768e");
     surface = ColorScheme::color("surfaceHigh", "#24283b");
     codeBg = ColorScheme::color("bgDark", "#16161e");
     outline = ColorScheme::color("outline", "#3b4261");
@@ -95,10 +98,25 @@ const QTextDocument::MarkdownFeatures kDialect =
 const QChar kTaskOpen(0xE00B), kTaskClose(0xE00C); // source ordinal of a task
 const int kTaskOrdinal = QTextFormat::UserProperty + 3;
 const int kEmbedFrame = QTextFormat::UserProperty + 4;
+// a callout's first line: open, its number in m_callouts, sep, title; and its end
+const QChar kCalloutOpen(0xE012), kCalloutSep(0xE013), kCalloutClose(0xE014);
+const QChar kCalloutKey(0xE015); // ends a callout's header line, followed by its fold key
+const int kCalloutFrame = QTextFormat::UserProperty + 5; // number + 1
 
 bool isEmbedFrame(const QTextFrame *f)
 {
     return f && f->format().boolProperty(kEmbedFrame);
+}
+
+int calloutNumber(const QTextFrame *f) // -1 if it isn't one
+{
+    return f ? f->format().intProperty(kCalloutFrame) - 1 : -1;
+}
+
+// frames with ordinary content in them, as opposed to code, quotes and tables
+bool isContainer(const QTextFrame *f)
+{
+    return isEmbedFrame(f) || calloutNumber(f) >= 0;
 }
 
 // fold chevrons (right = folded, down = open), drawn at 3x
@@ -202,6 +220,23 @@ bool isImageName(const QString &name)
 {
     static const QSet<QString> exts{"png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif"};
     return exts.contains(QFileInfo(name).suffix().toLower());
+}
+
+QColor calloutColor(const QString &name)
+{
+    if (name == QLatin1String("cyan"))
+        return cyan;
+    if (name == QLatin1String("purple"))
+        return purple;
+    if (name == QLatin1String("green"))
+        return green;
+    if (name == QLatin1String("yellow"))
+        return yellow;
+    if (name == QLatin1String("orange"))
+        return orange;
+    if (name == QLatin1String("red"))
+        return red;
+    return name == QLatin1String("blue") ? blue : fgDim;
 }
 
 bool isCodeBlock(const QTextBlock &b)
@@ -524,6 +559,55 @@ QStringList MarkdownRenderer::expandEmbeds(const QStringList &lines) const
     return out;
 }
 
+// Callouts become a marked title line, their content without the quote marks,
+// and an end mark; style() puts a frame around each.
+QStringList MarkdownRenderer::expandCallouts(const QStringList &lines)
+{
+    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
+    QStringList out;
+    bool inFence = false;
+    for (int i = 0; i < lines.size(); ++i) {
+        if (fenceRe.match(lines[i]).hasMatch())
+            inFence = !inFence;
+        if (inFence || !Callouts::isQuoteLine(lines[i])) {
+            out << lines[i];
+            continue;
+        }
+        int last = i;
+        while (last + 1 < lines.size() && Callouts::isQuoteLine(lines[last + 1]))
+            ++last;
+        QString head = lines[i], key;
+        if (const int at = int(head.indexOf(kCalloutKey)); at >= 0) {
+            key = head.mid(at + 1);
+            head.truncate(at);
+        }
+        Callouts::Range r;
+        r.header = Callouts::parse(head);
+        r.key = key;
+        if (!r.header.valid) {
+            out << lines.mid(i, last - i + 1);
+            i = last;
+            continue;
+        }
+        const bool collapsed = !m_export && r.collapsed(m_folded);
+        const int number = int(m_callouts.size());
+        m_callouts << QVariantMap{{"color", r.header.type.color}, {"icon", r.header.type.icon}, {"collapsed", collapsed},
+                                  {"key", r.header.fold.isNull() ? QString() : key}};
+        out << QString() << kCalloutOpen + QString::number(number) + kCalloutSep
+                                + (r.header.title.isEmpty() ? r.header.type.label : r.header.title)
+            << QString();
+        if (!collapsed) {
+            QStringList body;
+            for (int j = i + 1; j <= last; ++j)
+                body << Callouts::unquoted(lines[j]);
+            out << expandCallouts(body); // there can be more inside
+        }
+        out << QString() << QString(kCalloutClose) << QString();
+        i = last;
+    }
+    return out;
+}
+
 QString MarkdownRenderer::preprocess(const QString &md)
 {
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```+|~~~+)"));
@@ -535,6 +619,11 @@ QString MarkdownRenderer::preprocess(const QString &md)
 
     QStringList lines = md.split(QLatin1Char('\n'));
     m_headingKeys.clear();
+    m_callouts.clear();
+    // keys are for the note as written, before anything is folded away
+    const QVector<Callouts::Range> callouts = Callouts::find(lines);
+    for (const Callouts::Range &c : callouts)
+        lines[c.first] += kCalloutKey + c.key;
 
     // Pass 1: find headings (same rules as the outline), mark them, and drop
     // the content under folded ones.
@@ -619,7 +708,7 @@ QString MarkdownRenderer::preprocess(const QString &md)
         lines = kept;
     }
 
-    lines = expandEmbeds(lines);
+    lines = expandCallouts(expandEmbeds(lines));
 
     // YAML front matter -> shown as a yaml code block
     if (!lines.isEmpty() && lines.first().trimmed() == QLatin1String("---")) {
@@ -650,6 +739,16 @@ QString MarkdownRenderer::preprocess(const QString &md)
             fromPath = line.mid(1, sep - 1);
             out << QString() << kEmbedOpen + line.mid(sep + 1) << QString();
             inList = false;
+            continue;
+        }
+        if (line.startsWith(kCalloutOpen) || line == QString(kCalloutClose)) {
+            if (inFence) {
+                out << QString(fenceChar).repeated(3); // unclosed fence in the callout
+                inFence = false;
+            }
+            const int sep = line.indexOf(kCalloutSep);
+            out << QString() << (sep < 0 ? line : line.left(sep + 1) + transformInline(line.mid(sep + 1), fromPath)) << QString();
+            inList = lastWasQuote = false;
             continue;
         }
         if (line == QString(kEmbedClose)) {
@@ -774,6 +873,46 @@ void MarkdownRenderer::style(QTextDocument *doc) const
     QVector<Span> spans;
     QTextCursor cur(doc);
     cur.beginEditBlock();
+
+    // callouts, like embedded notes below; the last ones first, so that one
+    // inside another gets its frame before the outer one
+    QVector<int> calloutStarts;
+    if (!m_callouts.isEmpty())
+        for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
+            if (b.text().startsWith(kCalloutOpen))
+                calloutStarts << b.position();
+    for (int i = int(calloutStarts.size()) - 1; i >= 0; --i) {
+        const QTextBlock b = doc->findBlock(calloutStarts[i]);
+        const int sep = b.text().indexOf(kCalloutSep);
+        const int number = b.text().mid(1, sep - 1).toInt();
+        QTextBlock last = b, close = b.next();
+        while (close.isValid() && close.text() != QString(kCalloutClose)) {
+            last = close;
+            close = close.next();
+        }
+        if (close.isValid()) {
+            QTextCursor c(close);
+            c.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            c.removeSelectedText(); // leaves an empty line, collapsed below
+        }
+        QTextCursor m(doc);
+        m.setPosition(b.position());
+        m.setPosition(b.position() + sep + 1, QTextCursor::KeepAnchor);
+        m.removeSelectedText();
+        QTextFrameFormat ff;
+        ff.setProperty(kCalloutFrame, number + 1);
+        if (m_export)
+            ff.setBackground(alpha(calloutColor(m_callouts.value(number).toMap().value(QStringLiteral("color")).toString()), 32));
+        ff.setPadding(14);
+        ff.setTopMargin(m_export ? 8 : 2);
+        ff.setBottomMargin(m_export ? 14 : 6);
+        ff.setLeftMargin(0);
+        ff.setBorder(0);
+        QTextCursor fc(doc);
+        fc.setPosition(b.position());
+        fc.setPosition(last.position() + last.length() - 1, QTextCursor::KeepAnchor);
+        fc.insertFrame(ff);
+    }
 
     // embedded notes: everything between the open and close markers goes in a
     // frame; the view draws the card behind it (see embedRanges)
@@ -919,6 +1058,9 @@ void MarkdownRenderer::style(QTextDocument *doc) const
                     sz = QSize(wanted, qMax(1, int(qreal(sz.height()) * wanted / qMax(1, sz.width()))));
                 if (sz.isValid()) {
                     qreal maxW = qMax<qreal>(100, m_width);
+                    for (QTextFrame *in = doc->frameAt(f.position()); in; in = in->parentFrame())
+                        if (calloutNumber(in) >= 0)
+                            maxW = qMax<qreal>(60, maxW - 2 * in->format().toFrameFormat().padding());
                     // in a table, each column gets an equal share of the width
                     // (minus cell padding and borders); several images in one
                     // cell share that cell
@@ -1073,7 +1215,7 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         const bool code = isCodeBlock(b);
         if (!code && !isQuote(b))
             continue;
-        if (QTextFrame *in = doc->frameAt(b.position()); in != doc->rootFrame() && !isEmbedFrame(in))
+        if (QTextFrame *in = doc->frameAt(b.position()); in != doc->rootFrame() && !isContainer(in))
             continue; // inside a table
         const int end = b.position() + b.length() - 1;
         if (!runs.isEmpty() && runs.last().code == code && runs.last().end + 1 == b.position())
@@ -1116,7 +1258,7 @@ void MarkdownRenderer::style(QTextDocument *doc) const
             // image lines exactly as tall as the image, text lines a little airier
             const bool image = b.text().contains(QChar::ObjectReplacementCharacter);
             bf.setLineHeight(image ? 100 : 120, QTextBlockFormat::ProportionalHeight);
-        } else if (frame != doc->rootFrame() && !isEmbedFrame(frame)) {
+        } else if (frame != doc->rootFrame() && !isContainer(frame)) {
             const bool code = frame->property("muistioCode").toBool();
             bf.setTopMargin(0);
             bf.setBottomMargin(0);
@@ -1223,6 +1365,30 @@ void MarkdownRenderer::style(QTextDocument *doc) const
         bc.setBlockFormat(bf);
     }
 
+    // callout titles: in the callout's colour, with room for its icon
+    std::function<void(QTextFrame *)> calloutTitles = [&](QTextFrame *parent) {
+        for (QTextFrame *f : parent->childFrames()) {
+            calloutTitles(f);
+            const int number = calloutNumber(f);
+            if (number < 0)
+                continue;
+            const QTextBlock tb = doc->findBlock(f->firstPosition());
+            QTextCursor c(doc);
+            c.setPosition(tb.position());
+            c.setPosition(tb.position() + tb.length() - 1, QTextCursor::KeepAnchor);
+            QTextCharFormat tf;
+            tf.setForeground(calloutColor(m_callouts.value(number).toMap().value(QStringLiteral("color")).toString()));
+            tf.setFontWeight(QFont::DemiBold);
+            c.mergeCharFormat(tf);
+            QTextBlockFormat bf = tb.blockFormat();
+            bf.setLeftMargin(m_export ? 0 : 26);
+            bf.setTopMargin(0);
+            bf.setBottomMargin(f->lastPosition() > tb.position() + tb.length() ? 4 : 0);
+            c.setBlockFormat(bf);
+        }
+    };
+    calloutTitles(doc->rootFrame());
+
     // embed titles: quiet, but still a link to the note
     std::function<void(QTextFrame *)> titles = [&](QTextFrame *parent) {
         for (QTextFrame *f : parent->childFrames()) {
@@ -1245,10 +1411,17 @@ void MarkdownRenderer::style(QTextDocument *doc) const
     // where the quotes ended up, for the view to draw their bars
     m_quoteRanges.clear();
     m_embedRanges.clear();
+    m_calloutRanges.clear();
     std::function<void(QTextFrame *)> collect = [&](QTextFrame *parent) {
         for (QTextFrame *f : parent->childFrames()) {
             if (isEmbedFrame(f)) {
                 m_embedRanges << QVariantMap{{"start", f->firstPosition()}, {"end", f->lastPosition()}};
+                collect(f);
+            } else if (calloutNumber(f) >= 0) {
+                QVariantMap c = m_callouts.value(calloutNumber(f)).toMap();
+                c.insert(QStringLiteral("start"), f->firstPosition());
+                c.insert(QStringLiteral("end"), f->lastPosition());
+                m_calloutRanges << c;
                 collect(f);
             } else if (!qobject_cast<QTextTable *>(f) && f->property("muistioCode").isValid()
                        && !f->property("muistioCode").toBool()) {

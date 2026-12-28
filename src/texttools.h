@@ -26,6 +26,13 @@ public:
     Q_INVOKABLE QVariantMap renumber(const QString &text, int pos) const;
     // typing something (a new item) into a numbered list, and renumbering it
     Q_INVOKABLE QVariantMap insertRenumbered(const QString &text, int pos, const QString &what) const;
+    // callouts: [{name, label, color, icon}]
+    Q_INVOKABLE QVariantList calloutTypes() const;
+    // makes the selected lines a callout, or changes the type of the one they're in;
+    // an empty type turns it back into a plain quote
+    Q_INVOKABLE QVariantMap setCallout(const QString &text, int s, int e, const QString &type) const;
+    // the type of the callout at a position, or an empty string
+    Q_INVOKABLE QString calloutAt(const QString &text, int pos) const;
     // checkboxes for every selected line: add, tick, or untick
     Q_INVOKABLE QVariantMap toggleTasks(const QString &text, int s, int e) const;
 

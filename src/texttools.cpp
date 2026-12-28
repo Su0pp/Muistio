@@ -1,5 +1,7 @@
 #include "texttools.h"
 
+#include "callouts.h"
+
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMimeData>
@@ -515,6 +517,114 @@ QVariantMap TextTools::insertRenumbered(const QString &text, int pos, const QStr
         at = r.value("selStart").toInt();
     }
     return change(text, now, at, at);
+}
+
+QVariantList TextTools::calloutTypes() const
+{
+    QVariantList out;
+    for (const Callouts::Type &t : Callouts::types())
+        out << QVariantMap{{"name", t.name}, {"label", t.label}, {"color", t.color}, {"icon", t.icon}};
+    return out;
+}
+
+static int calloutRange(const QStringList &lines, int line, Callouts::Range *out)
+{
+    const QVector<Callouts::Range> all = Callouts::find(lines);
+    for (int i = 0; i < all.size(); ++i)
+        if (line >= all[i].first && line <= all[i].last) {
+            *out = all[i];
+            return i;
+        }
+    return -1;
+}
+
+QString TextTools::calloutAt(const QString &text, int pos) const
+{
+    if (!text.contains(QLatin1String("[!")))
+        return {};
+    Callouts::Range r;
+    return calloutRange(text.split(QLatin1Char('\n')), int(text.left(pos).count(QLatin1Char('\n'))), &r) < 0 ? QString()
+                                                                                                         : r.header.type.name;
+}
+
+QVariantMap TextTools::setCallout(const QString &text, int s, int e, const QString &type) const
+{
+    QStringList lines = text.split(QLatin1Char('\n'));
+    int first = int(text.left(s).count(QLatin1Char('\n')));
+    int last = int(text.left(e).count(QLatin1Char('\n')));
+    if (last > first && (e == 0 || text.at(e - 1) == QLatin1Char('\n')))
+        --last; // selected up to the start of the next line
+    const auto posOf = [&lines](int line) {
+        int p = 0;
+        for (int i = 0; i < line; ++i)
+            p += int(lines[i].size()) + 1;
+        return p;
+    };
+
+    Callouts::Range r;
+    if (calloutRange(lines, first, &r) >= 0) {
+        QString &head = lines[r.first];
+        int delta;
+        if (type.isEmpty()) {
+            if (r.header.title.isEmpty()) {
+                delta = -int(head.size()) - 1;
+                lines.removeAt(r.first);
+                if (r.last == r.first) // that was all of it
+                    lines.insert(r.first, QString()), delta = -int(head.size());
+            } else {
+                delta = -(r.header.prefix - 2);
+                head = QStringLiteral("> ") + r.header.title;
+            }
+        } else {
+            delta = int(type.size()) - r.header.typeLength;
+            head.replace(r.header.typeAt, r.header.typeLength, type);
+        }
+        const int at = qMax(0, s + delta);
+        return change(text, lines.join(QLatin1Char('\n')), at, at);
+    }
+    if (type.isEmpty())
+        return {};
+
+    const QString head = QStringLiteral("> [!%1]").arg(type);
+    if (s == e && lines[first].trimmed().isEmpty()) {
+        // a new one, ready to type into
+        QStringList add{head, QStringLiteral("> ")};
+        // a callout starts and ends with a blank line, or it joins what's next to it
+        if (first > 0 && !lines[first - 1].trimmed().isEmpty())
+            add.prepend(QString());
+        if (first + 1 < lines.size() && !lines[first + 1].trimmed().isEmpty())
+            add.append(QString());
+        lines.removeAt(first);
+        for (int i = 0; i < add.size(); ++i)
+            lines.insert(first + i, add[i]);
+        const int body = first + int(add.indexOf(QStringLiteral("> ")));
+        const int at = posOf(body) + 2;
+        return change(text, lines.join(QLatin1Char('\n')), at, at);
+    }
+    // whole paragraphs that are quoted already stay as they are, inside the callout
+    bool quoted = true;
+    for (int i = first; i <= last; ++i)
+        quoted = quoted && Callouts::isQuoteLine(lines[i]);
+    if (quoted) {
+        while (first > 0 && Callouts::isQuoteLine(lines[first - 1]))
+            --first;
+    } else {
+        for (int i = first; i <= last; ++i)
+            lines[i] = lines[i].isEmpty() ? QStringLiteral(">") : QStringLiteral("> ") + lines[i];
+    }
+    if (!quoted && last + 1 < lines.size() && !lines[last + 1].trimmed().isEmpty())
+        lines.insert(last + 1, QString());
+    lines.insert(first, head);
+    if (first > 0 && !lines[first - 1].trimmed().isEmpty()) {
+        lines.insert(first, QString());
+        ++first;
+    }
+    // the caret at the end of what's in it
+    int end = first;
+    while (end + 1 < lines.size() && Callouts::isQuoteLine(lines[end + 1]))
+        ++end;
+    const int at = posOf(end) + int(lines[end].size());
+    return change(text, lines.join(QLatin1Char('\n')), at, at);
 }
 
 QVariantMap TextTools::toggleTasks(const QString &text, int s, int e) const

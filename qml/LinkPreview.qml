@@ -150,6 +150,7 @@ Item {
         TextEdit {
             id: text
             property var quotes: []
+            property var callouts: []
             property int layoutRev: 0
             x: 18
             y: 2
@@ -170,6 +171,8 @@ Item {
             onContentHeightChanged: Qt.callLater(() => text.layoutRev++)
             HoverHandler { cursorShape: text.hoveredLink !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
 
+            CalloutCards { z: -1; view: text; callouts: text.callouts; layoutRev: text.layoutRev }
+            CalloutCards { front: true; view: text; callouts: text.callouts; layoutRev: text.layoutRev; interactive: false }
             Repeater {
                 model: text.quotes
                 delegate: Rectangle {
@@ -193,7 +196,7 @@ Item {
                 contentWidth: text.width
                 strictLineBreaks: Prefs.strictLineBreaks
                 foldArrows: false
-                onRendered: { text.quotes = renderer.quoteRanges(); Qt.callLater(() => text.layoutRev++) }
+                onRendered: { text.quotes = renderer.quoteRanges(); text.callouts = renderer.calloutRanges(); Qt.callLater(() => text.layoutRev++) }
             }
         }
         Text {
