@@ -55,7 +55,7 @@ Popup {
         { code: "- [x] done", html: "☑ <s style='color:" + Theme.muted + "'>done</s>" },
         { code: "- [ ] task @2026-12-31", html: qsTr("a due date; type @ and a day, like @friday") },
         { code: qsTr("Tab / Shift+Tab"), html: qsTr("indent / outdent a list item") },
-        { code: qsTr("Alt+Up / Alt+Down"), html: qsTr("move an item, line or table row") },
+        { code: [Keymap.names.moveUp, Keymap.names.moveDown].filter(k => k !== "").join(" / ") || qsTr("“Move line up / down”"), html: qsTr("move an item, line or table row") },
         { group: qsTr("Blocks") },
         { code: "> quote", html: "<i style='color:" + Theme.fgDim + "'>quote</i>" },
         { code: "> [!tip] Title\n> text", html: qsTr("a callout: note, tip, warning, danger, question and more") },
@@ -74,42 +74,25 @@ Popup {
         { code: "{{cursor}}", html: qsTr("where typing starts") }
     ]
 
-    readonly property var shortcuts: [
-        { group: qsTr("Notes") },
-        { keys: "Ctrl+N", what: qsTr("New note") },
-        { keys: "Ctrl+Shift+K", what: qsTr("Hide or show finished tasks") },
-        { keys: "Ctrl+Alt+N", what: qsTr("New note from a template") },
-        { keys: "Ctrl+Shift+N", what: qsTr("New folder") },
-        { keys: "Ctrl+Shift+D", what: qsTr("Today's daily note") },
-        { keys: "F2", what: qsTr("Rename note") },
-        { keys: "Ctrl+S", what: qsTr("Save now (it also autosaves)") },
-        { group: qsTr("Finding") },
-        { keys: "Ctrl+P", what: qsTr("Command palette") },
-        { keys: "Ctrl+O", what: qsTr("Quick switcher") },
-        { keys: "Ctrl+F", what: qsTr("Find in note") },
-        { keys: "Ctrl+H", what: qsTr("Replace in note") },
-        { keys: "Ctrl+Shift+H", what: qsTr("Note history") },
-        { keys: "Ctrl+Shift+S", what: qsTr("Export as PDF or HTML") },
-        { keys: "Ctrl+Shift+F", what: qsTr("Search all notes (tag: path: file: filters)") },
-        { keys: "Ctrl+Shift+T", what: qsTr("All tasks") },
-        { keys: "Ctrl+G", what: qsTr("Graph view") },
-        { group: qsTr("Tabs & view") },
-        { keys: "Ctrl+T", what: qsTr("New tab") },
-        { keys: "Ctrl+W", what: qsTr("Close tab") },
-        { keys: "Ctrl+Tab / Ctrl+Shift+Tab", what: qsTr("Next / previous tab") },
-        { keys: "Ctrl+E", what: qsTr("Editing ↔ Reading view") },
-        { keys: "Ctrl+Shift+E", what: qsTr("Split view") },
-        { keys: "Ctrl+\\", what: qsTr("Toggle sidebar") },
-        { keys: "Ctrl+Shift+B / O", what: qsTr("Links / Outline panel") },
-        { group: qsTr("Editing") },
-        { keys: "Ctrl+B / Ctrl+I", what: qsTr("Bold / italic") },
-        { keys: "Ctrl+Enter", what: qsTr("Toggle checkbox") },
-        { keys: "Ctrl+D", what: qsTr("Set a task's due date") },
-        { keys: "[[", what: qsTr("Link to a note (with suggestions)") },
-        { keys: "Ctrl+click", what: qsTr("Follow a link or tag") },
-        { keys: "Ctrl+V", what: qsTr("Paste text, or an image as an attachment") },
-        { keys: "F1", what: qsTr("This cheatsheet") }
-    ]
+    signal editShortcuts()
+    // the ones that are set, then the keys that can't be changed
+    readonly property var shortcuts: {
+        const out = []
+        let group = ""
+        for (const a of Keymap.actions) {
+            if (a.names.length === 0) continue
+            if (a.group !== group) { group = a.group; out.push({ group: group }) }
+            out.push({ keys: a.names.join("  /  "), what: a.title })
+        }
+        return out.concat([
+            { group: qsTr("Always") },
+            { keys: "[[", what: qsTr("Link to a note (with suggestions)") },
+            { keys: "@", what: qsTr("A due date, in a task") },
+            { keys: qsTr("Ctrl+click"), what: qsTr("Follow a link or tag") },
+            { keys: "Ctrl+V", what: qsTr("Paste text, or an image as an attachment") },
+            { keys: qsTr("Tab / Shift+Tab"), what: qsTr("Indent / outdent a list item, or move between table cells") }
+        ])
+    }
 
     contentItem: ColumnLayout {
         spacing: 14
@@ -211,7 +194,15 @@ Popup {
             }
         }
 
+        FilledButton {
+            visible: sheet.tab === "keys"
+            text: qsTr("Change shortcuts…")
+            icon: "keyboard"
+            tonal: true
+            onClicked: { sheet.close(); sheet.editShortcuts() }
+        }
         Text {
+            visible: sheet.tab === "format"
             text: qsTr("Tip: click the arrow next to a heading to collapse it. In live preview, the line you're on shows its Markdown.")
             color: Theme.muted
             font.pixelSize: 12

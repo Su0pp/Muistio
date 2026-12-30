@@ -38,7 +38,7 @@ Popup {
     contentItem: Column {
         spacing: 16
         Text {
-            width: parent.width
+            width: dlg.availableWidth
             text: dlg.title
             color: Theme.fg
             font.pixelSize: 22
@@ -46,7 +46,7 @@ Popup {
             wrapMode: Text.Wrap
         }
         Text {
-            width: parent.width
+            width: dlg.availableWidth
             text: dlg.message
             color: Theme.fgDim
             font.pixelSize: 14

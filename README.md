@@ -130,6 +130,8 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   the wallpaper changes. Uses the same colour engine as [Kansio](https://github.com/Su0pp/Kansio),
   so the apps match.
 - Adjustable scroll speed, with smooth scrolling.
+- **Your own keyboard shortcuts**: change, add or remove them in Settings, also for actions that don't
+  have one by default.
 - A formatting and shortcut cheatsheet (F1) and a settings page (Ctrl+,).
 
 ## Screenshots
@@ -284,6 +286,9 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 
 ### Keyboard shortcuts
 
+These are the defaults. To change them, or give other actions a shortcut, open *Settings → Keyboard
+shortcuts*.
+
 | Keys | Action |
 |---|---|
 | Ctrl+N / Ctrl+Shift+N | New note / new folder |
@@ -309,6 +314,7 @@ folder shows above the title. Such files don't appear in the sidebar, search or 
 | F2 | Rename the note |
 | Ctrl+B / Ctrl+I | Bold / italic |
 | Ctrl+Enter | Toggle a checkbox |
+| Ctrl+D | Set a task's due date |
 | Ctrl+click | Follow a link or tag |
 | Ctrl+S | Save now (Muistio also autosaves) |
 | F1 or Ctrl+/ | Cheatsheet |
@@ -356,6 +362,7 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 | `src/templates.*` | Filling in template placeholders |
 | `src/callouts.*` | Callout types, and finding them in a note |
 | `src/duedate.*` | Due dates: finding them in tasks, and understanding “friday” or “in 3 days” |
+| `src/keymap.*` | Keyboard shortcuts: the defaults, and the ones you've changed |
 | `src/htmltags.*` | HTML in notes, converted to Markdown before rendering |
 | `src/trash.*` | Listing, restoring and deleting what's in the trash |
 | `src/texttools.*` | List and table editing, web page to Markdown conversion for pasting |

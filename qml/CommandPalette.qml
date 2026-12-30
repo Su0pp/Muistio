@@ -5,7 +5,9 @@ import Muistio
 // Ctrl+P: run any command by name
 Popup {
     id: cp
-    // [{ title, icon, shortcut, run: function, available: function }]
+    // [{ title, icon, id: its name in Keymap, or `like` one that does the same,
+    //    run: function, available: function }]
+    function keysFor(c) { return (c.id && Keymap.names[c.id]) || (c.like && Keymap.names[c.like]) || "" }
     property var commands: []
     property var items: []
     property int index: 0
@@ -131,7 +133,7 @@ Popup {
                 }
                 Rectangle {
                     id: keyChip
-                    visible: (modelData.shortcut || "") !== ""
+                    visible: keyText.text !== ""
                     anchors.right: parent.right
                     anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
@@ -140,7 +142,7 @@ Popup {
                     radius: 8
                     color: Theme.bg
                     border.color: Theme.outline
-                    Text { id: keyText; anchors.centerIn: parent; text: modelData.shortcut || ""; color: Theme.fgDim; font.pixelSize: 11 }
+                    Text { id: keyText; anchors.centerIn: parent; text: cp.keysFor(modelData); color: Theme.fgDim; font.pixelSize: 11 }
                 }
                 HoverHandler { id: hov }
                 TapHandler { onTapped: { cp.index = index; cp.runCurrent() } }

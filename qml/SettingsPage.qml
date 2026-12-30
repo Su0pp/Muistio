@@ -8,6 +8,7 @@ import Muistio
 Popup {
     id: page
     signal showCheatsheet()
+    signal showShortcuts()
 
     property var templateList: []
     property string templateFolder
@@ -313,13 +314,24 @@ Popup {
                     }
                     SettingRow {
                         title: qsTr("Smart paste")
-                        subtitle: qsTr("Keeps formatting copied from web pages, and turns selected words into a link when you paste a URL. Ctrl+Shift+V always pastes plain text")
+                        subtitle: qsTr("Keeps formatting copied from web pages, and turns selected words into a link when you paste a URL. %1 always pastes plain text").arg(Keymap.names.pastePlain || qsTr("“Paste as plain text”"))
                         MSwitch { checked: Prefs.smartPaste; onToggled: Prefs.smartPaste = !Prefs.smartPaste }
                     }
                     SettingRow {
                         title: qsTr("Strict line breaks")
                         subtitle: qsTr("Like standard Markdown: a single newline doesn't start a new line in the reading view")
                         MSwitch { checked: Prefs.strictLineBreaks; onToggled: Prefs.strictLineBreaks = !Prefs.strictLineBreaks }
+                    }
+                }
+
+                // ---------------- shortcuts
+                Group {
+                    title: qsTr("Keyboard")
+                    SettingRow {
+                        divider: false
+                        title: qsTr("Keyboard shortcuts")
+                        subtitle: Keymap.customized ? qsTr("You've changed some of them") : qsTr("See them all, and choose your own")
+                        FilledButton { text: qsTr("Change…"); icon: "keyboard"; tonal: true; onClicked: { page.close(); page.showShortcuts() } }
                     }
                 }
 

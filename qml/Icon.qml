@@ -42,6 +42,7 @@ Item {
         arrowUp: "M6 11l6-6 6 6 M12 5v14",
         arrowDown: "M6 13l6 6 6-6 M12 19V5",
         hideDone: "M4 6l2 2 3-4 M12 6h8 M4 13h.01 M12 13h8 M4 20h.01 M12 20h8",
+        keyboard: "M3 7h18v11H3z M7 11h.01 M11 11h.01 M15 11h.01 M17.5 11h.01 M8 14.5h8",
         info: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z M12 11v5 M12 8h.01",
         bulb: "M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z",
         important: "M4 5h16v11h-7l-4 4v-4H4z M12 8v3 M12 13.5h.01",

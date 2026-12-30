@@ -109,7 +109,7 @@ Item {
         size: 32
         iconSize: 16
         icon: "plus"
-        tooltip: qsTr("New tab (Ctrl+T)")
+        tooltip: qsTr("New tab") + Keymap.hints.newTab
         onClicked: strip.newTab()
     }
 }

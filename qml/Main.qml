@@ -456,19 +456,7 @@ ApplicationWindow {
                 if (p !== "") win.openNote(p, true)
             }
             onShowCheatsheet: cheatsheet.open()
-            onAppShortcut: (id) => {
-                if (id === "newTab") win.newTab()
-                else if (id === "closeTab") win.closeTab(win.currentTab)
-                else if (id === "graph") win.openGraph()
-                else if (id === "tasks") win.openTasks()
-                else if (id === "nextTab") win.cycleTab(1)
-                else if (id === "prevTab") win.cycleTab(-1)
-                else if (id === "help") cheatsheet.open()
-                else if (id === "settings") settings.open()
-                else if (id === "history") win.showHistory()
-                else if (id === "export") win.showExport()
-                else if (id === "move" && NoteStore.isInside(editor.path)) movePicker.openFor(editor.path)
-            }
+            onAppShortcut: (id) => win.run(id)
         }
     }
 
@@ -562,11 +550,24 @@ ApplicationWindow {
 
     Snackbar { id: snack }
 
-    Cheatsheet { id: cheatsheet }
+    Cheatsheet {
+        id: cheatsheet
+        onEditShortcuts: shortcutsDialog.open()
+    }
+    ShortcutsDialog { id: shortcutsDialog; onResetAll: resetShortcuts.open() }
+    ConfirmDialog {
+        id: resetShortcuts
+        title: qsTr("Reset all shortcuts?")
+        message: qsTr("Every shortcut goes back to its default.")
+        confirmText: qsTr("Reset")
+        confirmIcon: "undo"
+        onConfirmed: Keymap.resetAll()
+    }
 
     SettingsPage {
         id: settings
         onShowCheatsheet: cheatsheet.open()
+        onShowShortcuts: shortcutsDialog.open()
     }
 
     // colours: wallpaper (shared engine with Kansio and Kuva) or Tokyo Night
@@ -594,72 +595,73 @@ ApplicationWindow {
     CommandPalette {
         id: palette
         commands: [
-            { title: qsTr("New note"), icon: "plus", shortcut: "Ctrl+N", run: () => win.newNote(sidebar.selectedPath) },
-            { title: qsTr("New folder"), icon: "folderAdd", shortcut: "Ctrl+Shift+N", run: () => win.newFolder(sidebar.selectedPath) },
-            { title: qsTr("New note from template"), icon: "template", shortcut: "Ctrl+Alt+N", run: () => win.newFromTemplate(sidebar.selectedPath) },
-            { title: qsTr("Insert template"), icon: "template", available: () => editor.showNote, run: () => win.insertTemplate() },
+            { title: qsTr("New note"), id: "newNote", icon: "plus", run: () => win.newNote(sidebar.selectedPath) },
+            { title: qsTr("New folder"), id: "newFolder", icon: "folderAdd", run: () => win.newFolder(sidebar.selectedPath) },
+            { title: qsTr("New note from template"), id: "fromTemplate", icon: "template", run: () => win.newFromTemplate(sidebar.selectedPath) },
+            { title: qsTr("Insert template"), id: "insertTemplate", icon: "template", available: () => editor.showNote, run: () => win.insertTemplate() },
             { title: qsTr("Save this note as a template"), icon: "template", available: () => editor.showNote, run: () => win.saveAsTemplate() },
-            { title: qsTr("Open today's daily note"), icon: "calendar", shortcut: "Ctrl+Shift+D", run: () => win.openDaily(win.todayIso()) },
-            { title: qsTr("Open previous daily note"), icon: "chevronLeft", shortcut: "", run: () => win.adjacentDaily(-1) },
-            { title: qsTr("Open next daily note"), icon: "chevron", shortcut: "", run: () => win.adjacentDaily(1) },
-            { title: qsTr("Quick switcher: open a note"), icon: "search", shortcut: "Ctrl+O", run: () => switcher.open() },
-            { title: qsTr("Search all notes"), icon: "search", shortcut: "Ctrl+Shift+F", run: () => { win.sidebarShown = true; sidebar.showFullSearch() } },
-            { title: qsTr("Find in note"), icon: "search", shortcut: "Ctrl+F", available: () => editor.path !== "", run: () => editor.openFind() },
-            { title: qsTr("Export as PDF or HTML"), icon: "export", shortcut: "Ctrl+Shift+S", available: () => editor.path !== "", run: () => win.showExport() },
-            { title: SpellChecker.enabled ? qsTr("Turn spell check off") : qsTr("Turn spell check on"), icon: "spell", available: () => SpellChecker.available, run: () => SpellChecker.enabled = !SpellChecker.enabled },
-            { title: qsTr("Note history"), icon: "history", shortcut: "Ctrl+Shift+H", available: () => editor.path !== "", run: () => win.showHistory() },
-            { title: qsTr("Move note to…"), icon: "folderMove", available: () => NoteStore.isInside(editor.path), run: () => movePicker.openFor(editor.path) },
-            { title: qsTr("Replace in note"), icon: "replace", shortcut: "Ctrl+H", available: () => editor.path !== "" && editor.mode !== "read", run: () => editor.openFind(undefined, true) },
-            { title: qsTr("Show tags"), icon: "tag", shortcut: "", run: () => { win.sidebarShown = true; sidebar.view = "tags" } },
-            { title: qsTr("Toggle sidebar"), icon: "sidebar", shortcut: "Ctrl+\\", run: () => win.sidebarShown = !win.sidebarShown },
-            { title: qsTr("Show links panel"), icon: "backlink", shortcut: "Ctrl+Shift+B", run: () => win.showPanel("links") },
-            { title: qsTr("Show outline"), icon: "outline", shortcut: "Ctrl+Shift+O", run: () => win.showPanel("outline") },
-            { title: qsTr("Live preview"), icon: "pencil", shortcut: "Ctrl+E", available: () => editor.path !== "", run: () => editor.setMode("live") },
-            { title: qsTr("Source mode (plain Markdown)"), icon: "code", shortcut: "", available: () => editor.path !== "", run: () => editor.setMode("edit") },
-            { title: qsTr("Reading mode"), icon: "book", shortcut: "Ctrl+E", available: () => editor.path !== "", run: () => editor.setMode("read") },
-            { title: qsTr("Split view"), icon: "split", shortcut: "Ctrl+Shift+E", available: () => editor.path !== "", run: () => editor.setMode("split") },
-            { title: qsTr("Pin or unpin this note"), icon: "pin", shortcut: "", available: () => editor.path !== "", run: () => NoteStore.togglePin(editor.path) },
-            { title: qsTr("Rename this note"), icon: "pencil", shortcut: "F2", available: () => editor.path !== "", run: () => editor.focusTitle() },
-            { title: qsTr("Open the trash"), icon: "trash", run: () => trashDialog.open() },
+            { title: qsTr("Open today's daily note"), id: "today", icon: "calendar", run: () => win.openDaily(win.todayIso()) },
+            { title: qsTr("Open previous daily note"), id: "previousDaily", icon: "chevronLeft", run: () => win.adjacentDaily(-1) },
+            { title: qsTr("Open next daily note"), id: "nextDaily", icon: "chevron", run: () => win.adjacentDaily(1) },
+            { title: qsTr("Quick switcher: open a note"), id: "switcher", icon: "search", run: () => switcher.open() },
+            { title: qsTr("Search all notes"), id: "search", icon: "search", run: () => { win.sidebarShown = true; sidebar.showFullSearch() } },
+            { title: qsTr("Find in note"), id: "find", icon: "search", available: () => editor.path !== "" || editor.tasksActive, run: () => editor.tasksActive ? editor.focusTasksFilter() : editor.openFind() },
+            { title: qsTr("Export as PDF or HTML"), id: "export", icon: "export", available: () => editor.path !== "", run: () => win.showExport() },
+            { title: SpellChecker.enabled ? qsTr("Turn spell check off") : qsTr("Turn spell check on"), id: "spell", icon: "spell", available: () => SpellChecker.available, run: () => SpellChecker.enabled = !SpellChecker.enabled },
+            { title: qsTr("Note history"), id: "history", icon: "history", available: () => editor.path !== "", run: () => win.showHistory() },
+            { title: qsTr("Move note to…"), id: "move", icon: "folderMove", available: () => NoteStore.isInside(editor.path), run: () => movePicker.openFor(editor.path) },
+            { title: qsTr("Replace in note"), id: "replace", icon: "replace", available: () => editor.path !== "" && editor.mode !== "read", run: () => editor.openFind(undefined, true) },
+            { title: qsTr("Show tags"), id: "tags", icon: "tag", run: () => { win.sidebarShown = true; sidebar.view = "tags" } },
+            { title: qsTr("Toggle sidebar"), id: "sidebar", icon: "sidebar", run: () => win.sidebarShown = !win.sidebarShown },
+            { title: qsTr("Show links panel"), id: "links", icon: "backlink", run: () => win.showPanel("links") },
+            { title: qsTr("Show outline"), id: "outline", icon: "outline", run: () => win.showPanel("outline") },
+            { title: qsTr("Live preview"), id: "live", like: "toggleRead", icon: "pencil", available: () => editor.path !== "", run: () => editor.setMode("live") },
+            { title: qsTr("Source mode (plain Markdown)"), id: "source", icon: "code", available: () => editor.path !== "", run: () => editor.setMode("edit") },
+            { title: qsTr("Reading mode"), id: "read", like: "toggleRead", icon: "book", available: () => editor.path !== "", run: () => editor.setMode("read") },
+            { title: qsTr("Split view"), id: "split", icon: "split", available: () => editor.path !== "", run: () => editor.setMode("split") },
+            { title: qsTr("Pin or unpin this note"), id: "pin", icon: "pin", available: () => editor.path !== "", run: () => NoteStore.togglePin(editor.path) },
+            { title: qsTr("Rename this note"), id: "rename", icon: "pencil", available: () => editor.path !== "", run: () => editor.focusTitle() },
+            { title: qsTr("Open the trash"), id: "openTrash", icon: "trash", run: () => trashDialog.open() },
             { title: qsTr("Sort notes by name"), icon: "files", available: () => NoteStore.sortOrder !== "name", run: () => NoteStore.sortOrder = "name" },
             { title: qsTr("Sort notes by last edited"), icon: "files", available: () => NoteStore.sortOrder !== "edited", run: () => NoteStore.sortOrder = "edited" },
             { title: qsTr("Sort notes by created"), icon: "files", available: () => NoteStore.sortOrder !== "created", run: () => NoteStore.sortOrder = "created" },
-            { title: qsTr("Move this note to trash"), icon: "trash", shortcut: "", available: () => editor.path !== "", run: () => win.askDelete(editor.path) },
-            { title: qsTr("Copy link to this note"), icon: "link", shortcut: "", available: () => editor.path !== "", run: () => { editor.copyToClipboard("[[" + NoteStore.baseName(editor.path) + "]]"); snack.show(qsTr("Link copied")) } },
-            { title: qsTr("Reveal this note in the sidebar"), icon: "files", shortcut: "", available: () => editor.path !== "", run: () => { win.sidebarShown = true; sidebar.view = "files"; sidebar.selectedPath = editor.path; sidebar.reveal(editor.path) } },
-            { title: qsTr("Show this note in the file manager"), icon: "external", shortcut: "", available: () => editor.path !== "", run: () => NoteStore.showInFileManager(editor.path) },
-            { title: qsTr("Open notes folder"), icon: "external", shortcut: "", run: () => NoteStore.showInFileManager("") },
-            { title: qsTr("Insert today's date"), icon: "calendar", shortcut: "", available: () => editor.path !== "", run: () => win.insertText(win.todayIso()) },
-            { title: qsTr("Insert current time"), icon: "calendar", shortcut: "", available: () => editor.path !== "", run: () => win.insertText(Qt.formatTime(new Date(), "HH:mm")) },
-            { title: qsTr("Close tab"), icon: "close", shortcut: "Ctrl+W", available: () => win.tabs.length > 0, run: () => win.closeTab(win.currentTab) },
-            { title: qsTr("New tab"), icon: "plus", shortcut: "Ctrl+T", run: () => win.newTab() },
-            { title: qsTr("Next tab"), icon: "chevron", shortcut: "Ctrl+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(1) },
-            { title: qsTr("Previous tab"), icon: "chevronLeft", shortcut: "Ctrl+Shift+Tab", available: () => win.tabs.length > 1, run: () => win.cycleTab(-1) },
-            { title: qsTr("Insert callout, or change its type"), icon: "info", available: () => editor.canEdit, run: () => editor.pickCallout() },
-            { title: qsTr("Insert table"), icon: "table", available: () => editor.showNote, run: () => editor.insertTable() },
+            { title: qsTr("Move this note to trash"), id: "trashNote", icon: "trash", available: () => editor.path !== "", run: () => win.askDelete(editor.path) },
+            { title: qsTr("Copy link to this note"), id: "copyLink", icon: "link", available: () => editor.path !== "", run: () => { editor.copyToClipboard("[[" + NoteStore.baseName(editor.path) + "]]"); snack.show(qsTr("Link copied")) } },
+            { title: qsTr("Reveal this note in the sidebar"), id: "reveal", icon: "files", available: () => editor.path !== "", run: () => { win.sidebarShown = true; sidebar.view = "files"; sidebar.selectedPath = editor.path; sidebar.reveal(editor.path) } },
+            { title: qsTr("Show this note in the file manager"), icon: "external", available: () => editor.path !== "", run: () => NoteStore.showInFileManager(editor.path) },
+            { title: qsTr("Open notes folder"), icon: "external", run: () => NoteStore.showInFileManager("") },
+            { title: qsTr("Insert today's date"), id: "insertDate", icon: "calendar", available: () => editor.path !== "", run: () => win.insertText(win.todayIso()) },
+            { title: qsTr("Insert current time"), id: "insertTime", icon: "calendar", available: () => editor.path !== "", run: () => win.insertText(Qt.formatTime(new Date(), "HH:mm")) },
+            { title: qsTr("Close tab"), id: "closeTab", icon: "close", available: () => win.tabs.length > 0, run: () => win.closeTab(win.currentTab) },
+            { title: qsTr("New tab"), id: "newTab", icon: "plus", run: () => win.newTab() },
+            { title: qsTr("Next tab"), id: "nextTab", icon: "chevron", available: () => win.tabs.length > 1, run: () => win.cycleTab(1) },
+            { title: qsTr("Previous tab"), id: "previousTab", icon: "chevronLeft", available: () => win.tabs.length > 1, run: () => win.cycleTab(-1) },
+            { title: qsTr("Insert callout, or change its type"), id: "callout", icon: "info", available: () => editor.canEdit, run: () => editor.pickCallout() },
+            { title: qsTr("Insert table"), id: "table", icon: "table", available: () => editor.showNote, run: () => editor.insertTable() },
             { title: qsTr("Table: add row below"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("rowBelow") },
             { title: qsTr("Table: add column to the right"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("colRight") },
             { title: qsTr("Table: delete row"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("deleteRow") },
             { title: qsTr("Table: delete column"), icon: "table", available: () => editor.inTable(), run: () => editor.tableEdit("deleteCol") },
-            { title: qsTr("Paste as plain text"), icon: "paste", shortcut: "Ctrl+Shift+V", available: () => editor.canEdit, run: () => editor.pastePlain() },
-            { title: editor.hideDone ? qsTr("Show finished tasks in this note") : qsTr("Hide finished tasks in this note"), icon: "hideDone", shortcut: "Ctrl+Shift+K", available: () => editor.showNote && (editor.tasksTotal > 0 || editor.hideDone), run: () => editor.setHideDone(!editor.hideDone) },
+            { title: qsTr("Paste as plain text"), id: "pastePlain", icon: "paste", available: () => editor.canEdit, run: () => editor.pastePlain() },
+            { title: editor.hideDone ? qsTr("Show finished tasks in this note") : qsTr("Hide finished tasks in this note"), id: "hideDone", icon: "hideDone", available: () => editor.showNote && (editor.tasksTotal > 0 || editor.hideDone), run: () => editor.setHideDone(!editor.hideDone) },
             { title: qsTr("Tick all tasks in this section"), icon: "task", available: () => editor.showNote && editor.tasksTotal > 0, run: () => editor.setSectionTasks(true) },
             { title: qsTr("Untick all tasks in this section"), icon: "task", available: () => editor.showNote && editor.tasksDone > 0, run: () => editor.setSectionTasks(false) },
             { title: qsTr("Tick all tasks in this note"), icon: "task", available: () => editor.showNote && editor.tasksTotal > 0, run: () => editor.setAllTasks(-1, true) },
             { title: qsTr("Untick all tasks in this note"), icon: "task", available: () => editor.showNote && editor.tasksDone > 0, run: () => editor.setAllTasks(-1, false) },
-            { title: qsTr("Set a due date"), icon: "calendar", shortcut: "Ctrl+D", available: () => editor.canEdit && editor.onTask(), run: () => editor.chooseDue() },
-            { title: qsTr("Quick capture"), icon: "pencil", run: () => win.openCapture() },
-            { title: qsTr("Show all tasks"), icon: "task", shortcut: "Ctrl+Shift+T", run: () => win.openTasks() },
-            { title: qsTr("Open graph view"), icon: "graph", shortcut: "Ctrl+G", run: () => win.openGraph() },
-            { title: qsTr("Show local graph"), icon: "graph", shortcut: "", run: () => win.showPanel("graph") },
-            { title: qsTr("Collapse all headings"), icon: "foldAll", shortcut: "", available: () => editor.showNote, run: () => editor.foldAll() },
-            { title: qsTr("Expand all headings"), icon: "chevronDown", shortcut: "", available: () => editor.showNote, run: () => editor.unfoldAll() },
-            { title: qsTr("Formatting cheatsheet"), icon: "help", shortcut: "F1", run: () => cheatsheet.open() },
-            { title: qsTr("Settings"), icon: "gear", shortcut: "Ctrl+,", run: () => settings.open() },
-            { title: qsTr("Use wallpaper colours"), icon: "gear", shortcut: "", available: () => Prefs.colors !== "wallpaper", run: () => Prefs.colors = "wallpaper" },
-            { title: qsTr("Use Tokyo Night colours"), icon: "gear", shortcut: "", available: () => Prefs.colors === "wallpaper", run: () => Prefs.colors = "tokyonight" },
-            { title: qsTr("Change notes folder…"), icon: "folder", shortcut: "", run: () => settings.open() },
-            { title: qsTr("Paste image or file as attachment"), icon: "paste", shortcut: "Ctrl+V", available: () => editor.showNote, run: () => { if (editor.mode === "read") editor.setMode(editor.lastEditMode); Qt.callLater(() => { if (!editor.pasteAttachment()) snack.show(qsTr("No image or file on the clipboard")) }) } }
+            { title: qsTr("Set a due date"), id: "due", icon: "calendar", available: () => editor.canEdit && editor.onTask(), run: () => editor.chooseDue() },
+            { title: qsTr("Quick capture"), id: "capture", icon: "pencil", run: () => win.openCapture() },
+            { title: qsTr("Show all tasks"), id: "tasks", icon: "task", run: () => win.openTasks() },
+            { title: qsTr("Open graph view"), id: "graph", icon: "graph", run: () => win.openGraph() },
+            { title: qsTr("Show local graph"), id: "localGraph", icon: "graph", run: () => win.showPanel("graph") },
+            { title: qsTr("Collapse all headings"), id: "foldAll", icon: "foldAll", available: () => editor.showNote, run: () => editor.foldAll() },
+            { title: qsTr("Expand all headings"), id: "unfoldAll", icon: "chevronDown", available: () => editor.showNote, run: () => editor.unfoldAll() },
+            { title: qsTr("Formatting cheatsheet"), id: "help", icon: "help", run: () => cheatsheet.open() },
+            { title: qsTr("Keyboard shortcuts"), id: "shortcuts", icon: "keyboard", run: () => shortcutsDialog.open() },
+            { title: qsTr("Settings"), id: "settings", icon: "gear", run: () => settings.open() },
+            { title: qsTr("Use wallpaper colours"), icon: "gear", available: () => Prefs.colors !== "wallpaper", run: () => Prefs.colors = "wallpaper" },
+            { title: qsTr("Use Tokyo Night colours"), icon: "gear", available: () => Prefs.colors === "wallpaper", run: () => Prefs.colors = "tokyonight" },
+            { title: qsTr("Change notes folder…"), icon: "folder", run: () => settings.open() },
+            { title: qsTr("Paste image or file as attachment"), icon: "paste", available: () => editor.showNote, run: () => { if (editor.mode === "read") editor.setMode(editor.lastEditMode); Qt.callLater(() => { if (!editor.pasteAttachment()) snack.show(qsTr("No image or file on the clipboard")) }) } }
         ]
     }
 
@@ -704,35 +706,29 @@ ApplicationWindow {
     }
 
     // ---------------------------------------------------------- shortcuts
-    Shortcut { sequence: "Ctrl+N"; onActivated: win.newNote(sidebar.selectedPath) }
-    Shortcut { sequence: "Ctrl+Shift+N"; onActivated: win.newFolder(sidebar.selectedPath) }
-    Shortcut { sequence: StandardKey.Save; onActivated: editor.save() }
-    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: { if (!win.sidebarShown) win.sidebarShown = true; sidebar.showFullSearch() } }
-    Shortcut { sequence: "Ctrl+F"; enabled: editor.path !== "" || editor.tasksActive; onActivated: editor.tasksActive ? editor.focusTasksFilter() : editor.openFind() }
-    Shortcut { sequence: "Ctrl+Shift+S"; enabled: editor.path !== "" && editor.path !== "graph:"; onActivated: win.showExport() }
-    Shortcut { sequence: "Ctrl+Shift+H"; enabled: editor.path !== ""; onActivated: win.showHistory() }
-    Shortcut { sequence: "Ctrl+H"; enabled: editor.path !== "" && editor.mode !== "read"; onActivated: editor.openFind(undefined, true) }
-    Shortcut { sequence: "Ctrl+O"; onActivated: switcher.open() }
-    Shortcut { sequence: "Ctrl+Shift+B"; onActivated: win.showPanel("links") }
-    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: win.showPanel("outline") }
-    Shortcut { sequence: "Ctrl+P"; onActivated: palette.open() }
-    Shortcut { sequence: "Ctrl+Shift+K"; enabled: editor.showNote; onActivated: editor.setHideDone(!editor.hideDone) }
-    Shortcut { sequence: "Ctrl+D"; enabled: editor.canEdit; onActivated: editor.chooseDue() }
-    Shortcut { sequence: "Ctrl+Alt+N"; onActivated: win.newFromTemplate(sidebar.selectedPath) }
-    Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.openDaily(win.todayIso()) }
-    Shortcut { sequence: "Ctrl+\\"; onActivated: win.sidebarShown = !win.sidebarShown }
-    Shortcut { sequence: "F2"; enabled: editor.path !== ""; onActivated: editor.focusTitle() }
-    Shortcut { sequence: "Ctrl+W"; enabled: win.tabs.length > 0; onActivated: win.closeTab(win.currentTab) }
-    Shortcut { sequence: "Ctrl+T"; onActivated: win.newTab() }
-    Shortcut { sequences: ["Ctrl+Tab", "Ctrl+PgDown"]; onActivated: win.cycleTab(1) }
-    Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab", "Ctrl+PgUp"]; onActivated: win.cycleTab(-1) }
-    Shortcut { sequence: "Ctrl+Shift+T"; onActivated: win.openTasks() }
-    Shortcut { sequence: "Ctrl+G"; onActivated: win.openGraph() }
-    Shortcut { sequences: ["F1", "Ctrl+/"]; onActivated: cheatsheet.open() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: settings.open() }
-    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
-    Shortcut { sequence: "Ctrl+E"; enabled: editor.path !== ""; onActivated: editor.setMode(editor.mode === "read" ? editor.lastEditMode : "read") }
-    Shortcut { sequence: "Ctrl+Shift+E"; enabled: editor.path !== ""; onActivated: editor.setMode(editor.mode === "split" ? editor.lastEditMode : "split") }
+    // runs an action by its name in Keymap; the command palette knows most of them
+    function run(id) {
+        if (id === "toggleRead") { if (editor.showNote) editor.setMode(editor.mode === "read" ? editor.lastEditMode : "read") }
+        else if (id === "split") { if (editor.showNote) editor.setMode(editor.mode === "split" ? editor.lastEditMode : "split") }
+        else if (id === "due") { if (editor.canEdit) editor.chooseDue() }     // it says when there's no task
+        else if (id === "save") editor.save()
+        else if (id === "palette") palette.open()
+        else if (id === "quit") win.close()
+        else {
+            const c = palette.commands.find(c => c.id === id)
+            if (c && (!c.available || c.available())) c.run()
+        }
+    }
+    Instantiator {
+        id: shortcutItems
+        // set once: the list of actions stays the same, only their keys change
+        Component.onCompleted: model = Keymap.actions.filter(a => !a.editor).map(a => a.id)
+        delegate: Shortcut {
+            required property string modelData
+            sequences: Keymap.keys[modelData] || []
+            onActivated: win.run(modelData)
+        }
+    }
 
     onClosing: editor.save()
 

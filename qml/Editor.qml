@@ -60,28 +60,30 @@ Item {
     signal appShortcut(string id)
 
     // Text widgets treat some of our shortcuts as editing keys (on Linux Ctrl+E
-    // is "end of line"), so catch them before the text item does.
-    function handleAppKey(event) {
-        const ctrl = event.modifiers & Qt.ControlModifier
-        const shift = event.modifiers & Qt.ShiftModifier
-        let id = ""
-        if (ctrl && event.key === Qt.Key_E) id = shift ? "split" : "toggleRead"
-        else if (ctrl && !shift && event.key === Qt.Key_T) id = "newTab"
-        else if (ctrl && shift && event.key === Qt.Key_T) id = "tasks"
-        else if (ctrl && !shift && event.key === Qt.Key_W) id = "closeTab"
-        else if (ctrl && !shift && event.key === Qt.Key_D) id = "due"     // it's "delete" to a text field
-        else if (ctrl && !shift && event.key === Qt.Key_G) id = "graph"
-        else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown)) id = "nextTab"
-        else if (ctrl && (event.key === Qt.Key_Backtab || event.key === Qt.Key_PageUp)) id = "prevTab"
-        else if (event.key === Qt.Key_F1 || (ctrl && event.key === Qt.Key_Slash)) id = "help"
-        else if (ctrl && event.key === Qt.Key_Comma) id = "settings"
+    // is "end of line"), so catch them before the text item does. `typing` is
+    // true for keys pressed in the note's text.
+    function handleAppKey(event, typing) {
+        const id = Keymap.find(event.key, event.modifiers)
         if (id === "") return false
-        if (id === "toggleRead") setMode(mode === "read" ? lastEditMode : "read")
-        else if (id === "due") { if (canEdit) chooseDue() }
-        else if (id === "split") setMode(mode === "split" ? lastEditMode : "split")
-        else appShortcut(id)
+        if (Keymap.editorOnly(id)) {
+            if (!typing || !canEdit) return false
+            editAction(id)
+        } else {
+            appShortcut(id)
+        }
         event.accepted = true
         return true
+    }
+    function editAction(id) {
+        if (id === "bold") area.wrapSelection("**")
+        else if (id === "italic") area.wrapSelection("*")
+        else if (id === "strike") area.wrapSelection("~~")
+        else if (id === "highlight") area.wrapSelection("==")
+        else if (id === "code") area.wrapSelection("`")
+        else if (id === "checkbox") area.toggleTask()
+        else if (id === "pastePlain") pastePlain()
+        else if (id === "moveUp" || id === "moveDown")
+            applyEdit(TextTools.moveLines(area.text, area.selectionStart, area.selectionEnd, id === "moveUp" ? -1 : 1))
     }
 
     // ------------------------------------------------------------ folding
@@ -522,25 +524,17 @@ Item {
             const from = acStart, to = area.cursorPosition
             const space = /^\s/.test(area.text.charAt(to)) && area.text.charAt(to) !== "\n" ? "" : " "
             acActive = false
-            area.remove(from, to)
-            area.insert(from, item.iso + space)
-            area.cursorPosition = from + item.iso.length + 1
+            const after = from + item.iso.length + 1
+            applyEdit({ start: from, length: to - from, replacement: item.iso + space, selStart: after, selEnd: after })
             return
         }
         const linkText = item ? NoteStore.linkTextFor(item.path, path) : acQuery
         if (linkText === "") { acActive = false; return }
         const end = area.cursorPosition
-        area.remove(acStart, end)
-        area.insert(acStart, linkText)
-        let after = acStart + linkText.length
-        if (area.text.substr(after, 2) === "]]")
-            after += 2
-        else {
-            area.insert(after, "]]")
-            after += 2
-        }
-        area.cursorPosition = after
+        const closed = area.text.substr(end, 2) === "]]" ? 2 : 0
+        const after = acStart + linkText.length + 2
         acActive = false
+        applyEdit({ start: acStart, length: end - acStart + closed, replacement: linkText + "]]", selStart: after, selEnd: after })
     }
 
     function setMode(m) {
@@ -755,7 +749,7 @@ Item {
 
         IconButton {
             icon: "sidebar"
-            tooltip: ed.sidebarShown ? qsTr("Hide sidebar (Ctrl+\\)") : qsTr("Show sidebar (Ctrl+\\)")
+            tooltip: (ed.sidebarShown ? qsTr("Hide sidebar") : qsTr("Show sidebar")) + Keymap.hints.sidebar
             checked: !ed.sidebarShown
             onClicked: ed.toggleSidebar()
         }
@@ -791,7 +785,7 @@ Item {
             visible: ed.showNote && (ed.tasksTotal > 0 || ed.hideDone)
             icon: "hideDone"
             checked: ed.hideDone
-            tooltip: ed.hideDone ? qsTr("Show %1 finished tasks (Ctrl+Shift+K)").arg(ed.tasksDone) : qsTr("Hide finished tasks (Ctrl+Shift+K)")
+            tooltip: (ed.hideDone ? qsTr("Show %1 finished tasks").arg(ed.tasksDone) : qsTr("Hide finished tasks")) + Keymap.hints.hideDone
             onClicked: ed.setHideDone(!ed.hideDone)
         }
 
@@ -799,7 +793,7 @@ Item {
             visible: ed.showNote
             icon: "panelRight"
             checked: ed.linksShown
-            tooltip: ed.linksShown ? qsTr("Hide links (Ctrl+Shift+B)") : qsTr("Show links (Ctrl+Shift+B)")
+            tooltip: (ed.linksShown ? qsTr("Hide links") : qsTr("Show links")) + Keymap.hints.links
             onClicked: ed.toggleLinks()
         }
 
@@ -1495,15 +1489,8 @@ Item {
 
             function wrapSelection(marker) {
                 const s = selectionStart, e = selectionEnd
-                if (s !== e) {
-                    const t = getText(s, e)
-                    remove(s, e)
-                    insert(s, marker + t + marker)
-                    select(s + marker.length, e + marker.length)
-                } else {
-                    insert(s, marker + marker)
-                    cursorPosition = s + marker.length
-                }
+                ed.applyEdit({ start: s, length: e - s, replacement: marker + text.substring(s, e) + marker,
+                               selStart: s + marker.length, selEnd: e + marker.length })
             }
 
             function toggleTask() {
@@ -1517,9 +1504,7 @@ Item {
                 let m = /^(\s*(?:[-*+]|\d+[.)]) )\[( |x|X)\]/.exec(line)
                 if (m) {
                     const at = ls + m[1].length + 1
-                    remove(at, at + 1)
-                    insert(at, m[2] === " " ? "x" : " ")
-                    cursorPosition = pos
+                    ed.applyEdit({ start: at, length: 1, replacement: m[2] === " " ? "x" : " ", selStart: pos, selEnd: pos })
                     return
                 }
                 m = /^(\s*(?:[-*+]|\d+[.)]) )/.exec(line)
@@ -1535,7 +1520,7 @@ Item {
             }
 
             Keys.onPressed: (event) => {
-                if (ed.handleAppKey(event)) return
+                if (ed.handleAppKey(event, true)) return
                 if (!ed.canEdit) { event.accepted = true; return }     // hidden: nothing may change it
                 const ctrl = event.modifiers & Qt.ControlModifier
                 const shift = event.modifiers & Qt.ShiftModifier
@@ -1547,12 +1532,6 @@ Item {
                         ed.acceptAutocomplete(ed.acIndex); event.accepted = true; return
                     }
                     if (event.key === Qt.Key_Escape) { ed.acActive = false; event.accepted = true; return }
-                }
-                if (ctrl && shift && event.key === Qt.Key_V) { ed.pastePlain(); event.accepted = true; return }
-                if ((event.modifiers & Qt.AltModifier) && !ctrl && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
-                    ed.applyEdit(TextTools.moveLines(text, selectionStart, selectionEnd, event.key === Qt.Key_Up ? -1 : 1))
-                    event.accepted = true
-                    return
                 }
                 // images / files on the clipboard become attachments, web pages Markdown
                 if ((ctrl && !shift && event.key === Qt.Key_V) || (shift && event.key === Qt.Key_Insert)) {
@@ -1569,7 +1548,7 @@ Item {
                     return
                 }
                 if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                    if (ctrl) { toggleTask(); event.accepted = true }
+                    if (ctrl) event.accepted = true
                     else if (!shift && selectionStart === selectionEnd
                              && text.substring(lineStart(cursorPosition), cursorPosition).trim() !== ""
                              && ed.applyEdit(TextTools.tableMove(text, cursorPosition, "down"))) event.accepted = true
@@ -1578,10 +1557,6 @@ Item {
                     indent(); event.accepted = true
                 } else if (event.key === Qt.Key_Backtab) {
                     outdent(); event.accepted = true
-                } else if (ctrl && !shift && event.key === Qt.Key_B) {
-                    wrapSelection("**"); event.accepted = true
-                } else if (ctrl && !shift && event.key === Qt.Key_I) {
-                    wrapSelection("*"); event.accepted = true
                 } else if (ctrl && event.key === Qt.Key_Up && cursorPosition === 0) {
                     title.forceActiveFocus(); event.accepted = true
                 }
@@ -1718,10 +1693,7 @@ Item {
             onTriggered: {
                 const s = area.selectionStart, e = area.selectionEnd
                 if (s !== e) {
-                    const t = area.getText(s, e)
-                    area.remove(s, e)
-                    area.insert(s, "[[" + t + "]]")
-                    area.cursorPosition = s + t.length + 4
+                    ed.applyEdit({ start: s, length: e - s, replacement: "[[" + area.text.substring(s, e) + "]]", selStart: e + 4, selEnd: e + 4 })
                 } else {
                     area.insert(s, "[[]]")
                     area.cursorPosition = s + 2
@@ -1768,7 +1740,7 @@ Item {
                 icon: ed.replaceOpen ? "chevronUp" : "replace"
                 enabled: ed.mode !== "read"
                 opacity: enabled ? 1 : 0.4
-                tooltip: ed.replaceOpen ? qsTr("Hide replace") : qsTr("Replace (Ctrl+H)")
+                tooltip: ed.replaceOpen ? qsTr("Hide replace") : qsTr("Replace") + Keymap.hints.replace
                 onClicked: { ed.replaceOpen = !ed.replaceOpen; ed.runFind(0, true) }
             }
             TextField {

@@ -144,7 +144,7 @@ Item {
             font.pixelSize: 16
             font.weight: Font.DemiBold
         }
-        IconButton { icon: "close"; size: 36; iconSize: 18; tooltip: qsTr("Close (Ctrl+Shift+B)"); onClicked: panel.close() }
+        IconButton { icon: "close"; size: 36; iconSize: 18; tooltip: qsTr("Close") + Keymap.hints.links; onClicked: panel.close() }
     }
 
     Flickable {

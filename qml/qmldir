@@ -47,3 +47,4 @@ GraphChip 1.0 GraphChip.qml
 TemplatePicker 1.0 TemplatePicker.qml
 DueChip 1.0 DueChip.qml
 CaptureWindow 1.0 CaptureWindow.qml
+ShortcutsDialog 1.0 ShortcutsDialog.qml

@@ -14,6 +14,7 @@
 #include "markdownrenderer.h"
 #include "colorscheme.h"
 #include "exporter.h"
+#include "keymap.h"
 #include "spellchecker.h"
 #include "texttools.h"
 #include "notestore.h"
@@ -251,6 +252,8 @@ int main(int argc, char *argv[])
     NoteStore store;
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteStore", &store);
     qmlRegisterSingletonInstance("Muistio", 1, 0, "NoteHistory", store.history());
+    Keymap keymap;
+    qmlRegisterSingletonInstance("Muistio", 1, 0, "Keymap", &keymap);
     TextTools textTools;
     qmlRegisterSingletonInstance("Muistio", 1, 0, "TextTools", &textTools);
     Exporter exporter(&store);

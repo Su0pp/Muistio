@@ -214,19 +214,19 @@ Item {
                 Layout.fillWidth: true
                 text: qsTr("New note")
                 icon: "plus"
-                tooltip: qsTr("New note (Ctrl+N)")
+                tooltip: qsTr("New note") + Keymap.hints.newNote
                 onClicked: side.requestNewNote(side.selectedPath)
             }
             FilledButton {
                 tonal: true
                 icon: "folderAdd"
-                tooltip: qsTr("New folder (Ctrl+Shift+N)")
+                tooltip: qsTr("New folder") + Keymap.hints.newFolder
                 onClicked: side.requestNewFolder(side.selectedPath)
             }
             FilledButton {
                 tonal: true
                 icon: "task"
-                tooltip: qsTr("All tasks (Ctrl+Shift+T)")
+                tooltip: qsTr("All tasks") + Keymap.hints.tasks
                 onClicked: side.requestTasks()
             }
             FilledButton {
@@ -735,7 +735,7 @@ Item {
                 size: 28
                 iconSize: 17
                 icon: "help"
-                tooltip: qsTr("Formatting cheatsheet (F1)")
+                tooltip: qsTr("Formatting cheatsheet") + Keymap.hints.help
                 onClicked: side.requestCheatsheet()
             }
             IconButton {
@@ -745,7 +745,7 @@ Item {
                 size: 28
                 iconSize: 17
                 icon: "gear"
-                tooltip: qsTr("Settings (Ctrl+,)")
+                tooltip: qsTr("Settings") + Keymap.hints.settings
                 onClicked: side.requestSettings()
             }
             IconButton {

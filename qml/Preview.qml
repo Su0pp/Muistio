@@ -233,7 +233,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: 40
         visible: pv.markdown.trim() === ""
-        text: pv.interactive ? qsTr("This note is empty — switch to Edit (Ctrl+E) to write") : qsTr("This note is empty")
+        text: pv.interactive ? qsTr("This note is empty — switch to Edit%1 to write").arg(Keymap.hints.toggleRead) : qsTr("This note is empty")
         color: Theme.muted
         font.pixelSize: 14
     }

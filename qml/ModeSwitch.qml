@@ -1,4 +1,5 @@
 import QtQuick
+import Muistio
 
 // M3 Expressive connected button group: the selected segment morphs into a pill
 Row {
@@ -6,9 +7,9 @@ Row {
     property string current: "edit"
     property var options: [
         { key: "edit", icon: "code", tip: qsTr("Source mode") },
-        { key: "live", icon: "pencil", tip: qsTr("Live preview (Ctrl+E)") },
-        { key: "split", icon: "split", tip: qsTr("Split (Ctrl+Shift+E)") },
-        { key: "read", icon: "book", tip: qsTr("Read (Ctrl+E)") }
+        { key: "live", icon: "pencil", tip: qsTr("Live preview") + (Keymap.hints.live || Keymap.hints.toggleRead) },
+        { key: "split", icon: "split", tip: qsTr("Split") + Keymap.hints.split },
+        { key: "read", icon: "book", tip: qsTr("Read") + (Keymap.hints.read || Keymap.hints.toggleRead) }
     ]
     signal picked(string key)
     spacing: 2
