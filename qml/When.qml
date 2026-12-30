@@ -3,6 +3,34 @@ import QtQuick
 
 // Dates as people say them
 QtObject {
+    id: when_
+    // today's date, kept right while the app stays open: checked just after
+    // midnight, and when the window is used again (the computer may have slept)
+    property string today: iso(new Date())
+    property Timer midnight: Timer {
+        running: true
+        interval: when_.untilMidnight()
+        onTriggered: when_.check()
+    }
+    property Connections active: Connections {
+        target: Qt.application
+        function onStateChanged() { if (Qt.application.state === Qt.ApplicationActive) when_.check() }
+    }
+    function untilMidnight() {
+        const n = new Date()
+        return new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1).getTime() - n.getTime() + 1000
+    }
+    function check() {
+        today = iso(new Date())
+        midnight.interval = untilMidnight()
+        midnight.restart()
+    }
+    function iso(d) {
+        const pad = n => n < 10 ? "0" + n : "" + n
+        return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate())
+    }
+    function dueState(iso, done) { return done ? "done" : iso < today ? "overdue" : iso === today ? "today" : "later" }
+
     function when(ms) {
         const d = new Date(ms)
         const now = new Date()

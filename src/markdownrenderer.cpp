@@ -1,5 +1,6 @@
 #include "markdownrenderer.h"
 #include "callouts.h"
+#include "duedate.h"
 #include "htmltags.h"
 #include "notestore.h"
 #include "colorscheme.h"
@@ -101,6 +102,8 @@ const int kEmbedFrame = QTextFormat::UserProperty + 4;
 // a callout's first line: open, its number in m_callouts, sep, title; and its end
 const QChar kCalloutOpen(0xE012), kCalloutSep(0xE013), kCalloutClose(0xE014);
 const QChar kCalloutKey(0xE015); // ends a callout's header line, followed by its fold key
+// a task's due date: open, a letter for its state, sep, text, close
+const QChar kDueOpen(0xE016), kDueSep(0xE017), kDueClose(0xE018);
 const int kCalloutFrame = QTextFormat::UserProperty + 5; // number + 1
 
 bool isEmbedFrame(const QTextFrame *f)
@@ -608,6 +611,34 @@ QStringList MarkdownRenderer::expandCallouts(const QStringList &lines)
     return out;
 }
 
+// Due dates on tasks are shown the way people say them; exports get the date
+QStringList MarkdownRenderer::markDueDates(QStringList lines) const
+{
+    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
+    static const QRegularExpression taskRe(
+        QStringLiteral("^\\s*(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+\\[( |x|X)\\](?=\\s|$)"));
+    const QDate today = QDate::currentDate();
+    bool inFence = false;
+    for (QString &line : lines) {
+        if (fenceRe.match(line).hasMatch())
+            inFence = !inFence;
+        if (inFence)
+            continue;
+        const auto m = taskRe.match(line);
+        const DueDate::Found due = m.hasMatch() ? DueDate::find(line.mid(m.capturedEnd())) : DueDate::Found();
+        if (!due.valid())
+            continue;
+        const QString state = DueDate::state(due.date, today, m.captured(1) != QLatin1String(" "));
+        // no-break spaces keep it in one piece
+        const QString text = (m_export ? DueDate::fullLabel(due.date) : DueDate::label(due.date, today))
+                                 .replace(QLatin1Char(' '), QChar(0xA0));
+        const int at = int(m.capturedEnd()) + due.start;
+        line = line.left(at) + kDueOpen + (m_export && state != QLatin1String("done") ? QLatin1Char('l') : state.at(0))
+               + kDueSep + QChar(0xA0) + text + QChar(0xA0) + kDueClose + line.mid(at + due.length);
+    }
+    return lines;
+}
+
 QString MarkdownRenderer::preprocess(const QString &md)
 {
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```+|~~~+)"));
@@ -708,7 +739,7 @@ QString MarkdownRenderer::preprocess(const QString &md)
         lines = kept;
     }
 
-    lines = expandCallouts(expandEmbeds(lines));
+    lines = markDueDates(expandCallouts(expandEmbeds(lines)));
 
     // YAML front matter -> shown as a yaml code block
     if (!lines.isEmpty() && lines.first().trimmed() == QLatin1String("---")) {
@@ -1200,6 +1231,30 @@ void MarkdownRenderer::style(QTextDocument *doc) const
 
     applySentinels(doc, kMarkOpen, kMarkClose, Highlight);
     applySentinels(doc, kTagOpen, kTagClose, Tag);
+    for (int from = 0;;) { // due dates
+        QTextCursor a = doc->find(QString(kDueOpen), from);
+        if (a.isNull())
+            break;
+        const QTextCursor sep = doc->find(QString(kDueSep), a.position());
+        QTextCursor z = doc->find(QString(kDueClose), a.position());
+        from = a.position();
+        if (sep.isNull() || z.isNull())
+            continue;
+        const QChar state = doc->characterAt(a.position());
+        const QColor c = state == QLatin1Char('o') ? red : state == QLatin1Char('t') ? orange
+                         : state == QLatin1Char('d') ? muted : blue;
+        QTextCharFormat f = colored(c);
+        f.setBackground(alpha(c, 34));
+        f.setFontStrikeOut(false);
+        QTextCursor span(doc);
+        span.setPosition(sep.position());
+        span.setPosition(z.selectionStart(), QTextCursor::KeepAnchor);
+        span.mergeCharFormat(f);
+        z.removeSelectedText();
+        a.setPosition(a.selectionStart());
+        a.setPosition(sep.position(), QTextCursor::KeepAnchor);
+        a.removeSelectedText();
+    }
 
     // Qt Quick doesn't paint block backgrounds, but it does paint frames:
     // wrap runs of code lines and quote lines in padded, tinted frames.

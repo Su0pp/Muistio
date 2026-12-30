@@ -33,6 +33,10 @@ public:
     Q_INVOKABLE QVariantMap setCallout(const QString &text, int s, int e, const QString &type) const;
     // the type of the callout at a position, or an empty string
     Q_INVOKABLE QString calloutAt(const QString &text, int pos) const;
+    // the task on a line: {due}, its date or an empty string; empty if there's no task
+    Q_INVOKABLE QVariantMap taskAt(const QString &text, int pos) const;
+    // sets the due date of the selected tasks; an empty one removes it
+    Q_INVOKABLE QVariantMap setDue(const QString &text, int s, int e, const QString &iso) const;
     // checkboxes for every selected line: add, tick, or untick
     Q_INVOKABLE QVariantMap toggleTasks(const QString &text, int s, int e) const;
 

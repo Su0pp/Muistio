@@ -11,7 +11,7 @@ Keywords=notes;markdown;writing;
 MimeType=text/markdown;text/x-markdown;
 StartupWMClass=muistio
 StartupNotify=true
-Actions=new-note;today;
+Actions=new-note;today;capture;
 
 [Desktop Action new-note]
 Name=New Note
@@ -20,3 +20,7 @@ Exec=muistio --new
 [Desktop Action today]
 Name=Today's Note
 Exec=muistio --today
+
+[Desktop Action capture]
+Name=Quick Capture
+Exec=muistio --capture

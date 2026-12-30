@@ -38,11 +38,14 @@ Item {
     property var cursorMemory: ({})
     property var scrollMemory: ({})
     property string special: ""      // "graph:" or "tasks:" when that tab is showing
+    // the note is hidden behind these tabs: the keyboard mustn't stay in it
+    onSpecialChanged: if (special !== "") ed.forceActiveFocus()
     readonly property bool graphActive: special === "graph:"
     readonly property bool tasksActive: special === "tasks:"
     readonly property bool showNote: path !== "" && special === ""
     signal taskOpen(string path, int ordinal)
     signal tasksOpenNote(string path)
+    signal pickDue(Item anchor, rect where, string current, var callback)
     function focusTasksFilter() { tasksView.focusFilter() }
 
     // tabs (owned by Main)
@@ -66,6 +69,7 @@ Item {
         else if (ctrl && !shift && event.key === Qt.Key_T) id = "newTab"
         else if (ctrl && shift && event.key === Qt.Key_T) id = "tasks"
         else if (ctrl && !shift && event.key === Qt.Key_W) id = "closeTab"
+        else if (ctrl && !shift && event.key === Qt.Key_D) id = "due"     // it's "delete" to a text field
         else if (ctrl && !shift && event.key === Qt.Key_G) id = "graph"
         else if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_PageDown)) id = "nextTab"
         else if (ctrl && (event.key === Qt.Key_Backtab || event.key === Qt.Key_PageUp)) id = "prevTab"
@@ -73,6 +77,7 @@ Item {
         else if (ctrl && event.key === Qt.Key_Comma) id = "settings"
         if (id === "") return false
         if (id === "toggleRead") setMode(mode === "read" ? lastEditMode : "read")
+        else if (id === "due") { if (canEdit) chooseDue() }
         else if (id === "split") setMode(mode === "split" ? lastEditMode : "split")
         else appShortcut(id)
         event.accepted = true
@@ -117,6 +122,22 @@ Item {
         calloutMenu.current = TextTools.calloutAt(area.text, area.cursorPosition)
         if (anchor) calloutMenu.popup(anchor, 0, anchor.height + 8)
         else calloutMenu.popup()
+    }
+
+    // ------------------------------------------------- due dates
+    function onTask() { return TextTools.taskAt(area.text, area.selectionStart).due !== undefined }
+    function chooseDue() {
+        const t = TextTools.taskAt(area.text, area.selectionStart)
+        if (t.due === undefined && area.selectionStart === area.selectionEnd) { message(qsTr("Put the cursor on a task first")); return }
+        const s = area.selectionStart, e = area.selectionEnd
+        pickDue(area, area.positionToRectangle(s), t.due || "", (iso) => {
+            applyEdit(TextTools.setDue(area.text, s, e, iso))
+            area.forceActiveFocus()
+        })
+    }
+    Connections {
+        target: When
+        function onTodayChanged() { hl.refreshDates(); preview.refresh() }
     }
 
     // ------------------------------------------------- checklist tools
@@ -463,12 +484,28 @@ Item {
     property string acQuery: ""
     property var acItems: []
     property int acIndex: 0
+    property bool acDates: false        // choosing a due date instead of a note
 
     function updateAutocomplete() {
         if (loading || !area.activeFocus || area.selectionStart !== area.selectionEnd) { acActive = false; return }
         const pos = area.cursorPosition
         const ls = area.text.lastIndexOf("\n", pos - 1) + 1
         const before = area.text.substring(ls, pos)
+        // "@…" in a task: a due date
+        const at = /^\s*(?:>\s?)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s(?:.*\s)?@([^@{]{0,20})$/.exec(before)
+        if (at) {
+            const found = NoteStore.dueSuggestions(at[1])
+            if (found.length > 0 && !(found.length === 1 && found[0].iso === at[1].trim())) {
+                acStart = ls + before.length - at[1].length
+                acQuery = at[1]
+                acItems = found
+                acIndex = 0
+                acDates = true
+                acActive = true
+                return
+            }
+        }
+        acDates = false
         const i = before.lastIndexOf("[[")
         if (i < 0) { acActive = false; return }
         const q = before.substring(i + 2)
@@ -481,6 +518,15 @@ Item {
     }
     function acceptAutocomplete(i) {
         const item = i < acItems.length ? acItems[i] : null
+        if (acDates) {
+            const from = acStart, to = area.cursorPosition
+            const space = /^\s/.test(area.text.charAt(to)) && area.text.charAt(to) !== "\n" ? "" : " "
+            acActive = false
+            area.remove(from, to)
+            area.insert(from, item.iso + space)
+            area.cursorPosition = from + item.iso.length + 1
+            return
+        }
         const linkText = item ? NoteStore.linkTextFor(item.path, path) : acQuery
         if (linkText === "") { acActive = false; return }
         const end = area.cursorPosition
@@ -526,7 +572,7 @@ Item {
 
     // ------------------------------------------------------------------ API
     function open(p) {
-        if (p === path) { area.forceActiveFocus(); return }
+        if (p === path) { focusBody(); return }
         if (path !== "") {
             save()
             cursorMemory[path] = area.cursorPosition
@@ -678,9 +724,15 @@ Item {
                 ed.message(qsTr("This note changed on disk — your edits will replace it"))
                 return
             }
-            const pos = area.cursorPosition
+            let pos = area.cursorPosition
+            const before = area.text, now = NoteStore.readNote(p)
+            // lines added or removed above the caret move it along
+            let same = 0
+            const max = Math.min(before.length, now.length)
+            while (same < max && before[same] === now[same]) ++same
+            if (same < pos) pos = Math.max(same, pos + now.length - before.length)
             ed.loading = true
-            area.text = NoteStore.readNote(p)
+            area.text = now
             ed.savedText = area.text
             hl.applyFolds() // new text: folded sections need hiding again
             ed.updateOutline()
@@ -1095,6 +1147,26 @@ Item {
                             onClicked: ed.toggleCharAt(deco.modelData.boxPos)
                         }
                     }
+                    // due date
+                    Loader {
+                        active: deco.kind === "due"
+                        visible: !deco.lineActive
+                        x: deco.r.x + 1
+                        y: deco.r.y + (deco.r.height - height) / 2
+                        sourceComponent: DueChip {
+                            width: deco.modelData.w - 3
+                            label: deco.modelData.label
+                            state_: deco.modelData.state
+                            fontSize: Math.max(11, Math.floor(Prefs.fontSize * 0.8 + 0.5))
+                            onClicked: {
+                                const p = deco.modelData.pos   // the chip can be gone by the time a day is chosen
+                                ed.pickDue(this, Qt.rect(0, 0, width, height), deco.modelData.iso, (iso) => {
+                                    const e = TextTools.setDue(area.text, p, p, iso)
+                                    if (e.start !== undefined) hl.replaceRanges([e], area.cursorPosition)
+                                })
+                            }
+                        }
+                    }
                     // bullet
                     Rectangle {
                         visible: deco.kind === "bullet" && !deco.lineActive
@@ -1323,6 +1395,7 @@ Item {
                     }
                     editorMenu.link = link
                     editorMenu.onTable = ed.inTable()
+                    editorMenu.onTask = ed.canEdit && ed.onTask()
                     editorMenu.popup()
                 }
             }
@@ -1463,6 +1536,7 @@ Item {
 
             Keys.onPressed: (event) => {
                 if (ed.handleAppKey(event)) return
+                if (!ed.canEdit) { event.accepted = true; return }     // hidden: nothing may change it
                 const ctrl = event.modifiers & Qt.ControlModifier
                 const shift = event.modifiers & Qt.ShiftModifier
                 if (ed.acActive) {
@@ -1599,6 +1673,7 @@ Item {
         property var spell: ({})          // misspelled word under the click: {start, length, word}
         property var suggestions: []
         property bool onTable: false
+        property bool onTask: false
         readonly property bool hasSel: area.selectedText.length > 0
         readonly property bool onMisspelling: spell.word !== undefined
         // spelling suggestions first
@@ -1655,6 +1730,7 @@ Item {
             }
         }
         MAction { text: qsTr("Toggle checkbox"); iconName: "task"; onTriggered: area.toggleTask() }
+        MAction { text: qsTr("Due date…"); iconName: "calendar"; hidden: !editorMenu.onTask; onTriggered: Qt.callLater(ed.chooseDue) }
         MAction { text: qsTr("Table…"); iconName: "table"; hidden: !editorMenu.onTable; onTriggered: Qt.callLater(() => tableMenu.popup()) }
         MAction { text: qsTr("Callout…"); iconName: "info"; onTriggered: Qt.callLater(() => ed.pickCallout()) }
         MAction { text: qsTr("Insert table"); iconName: "table"; hidden: editorMenu.onTable; onTriggered: ed.insertTable() }
@@ -1840,7 +1916,7 @@ Item {
                     spacing: 10
                     Icon {
                         anchors.verticalCenter: parent.verticalCenter
-                        name: modelData.create ? "noteAdd" : "note"
+                        name: ed.acDates ? "calendar" : modelData.create ? "noteAdd" : "note"
                         size: 16
                         color: current ? Theme.purple : Theme.muted
                     }
@@ -1859,7 +1935,7 @@ Item {
                         color: Theme.muted
                         font.pixelSize: 11
                         elide: Text.ElideLeft
-                        width: Math.min(implicitWidth, 90)
+                        width: Math.min(implicitWidth, ed.acDates ? 150 : 90)
                     }
                 }
                 HoverHandler { id: acHov }
@@ -2078,6 +2154,7 @@ Item {
         visible: ed.tasksActive
         onOpenTask: (p, ordinal) => ed.taskOpen(p, ordinal)
         onOpenNote: (p) => ed.tasksOpenNote(p)
+        onPickDue: (anchor, current, callback) => ed.pickDue(anchor, Qt.rect(0, 0, anchor.width, anchor.height), current, callback)
     }
 
     // --------------------------------------------------------- empty state

@@ -81,6 +81,10 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 - **Tasks view** (Ctrl+Shift+T): every open task from every note in one tab, grouped by note and
   heading. Tick tasks there, click one to jump to it, collapse notes you don't need, and filter by
   text, `tag:`, `path:` or `file:`.
+- **Due dates**: type `@` and a day in a task (`@tomorrow`, `@friday`, `@31.12`) and it's saved as
+  `@2026-12-31`. Tasks show it as a coloured label you can click to pick another day, the tasks view
+  can group by Overdue, Today and Upcoming, and the calendar marks the days. Dates written by
+  Obsidian's Tasks, Kanban and Dataview plugins work too.
 - **Checklist progress**: how many tasks are done ("34 / 120"), next to headings, in the outline and
   next to notes in the sidebar.
 - **Checklist tools**: hide finished tasks (Ctrl+Shift+K, remembered per note), and click the progress
@@ -102,6 +106,9 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
   own trash, so notes deleted in a file manager are there too.
 - **Templates**: start a note from one (Ctrl+Alt+N), insert one into the open note, or have every new
   daily note begin as a copy of one. Dates, times and titles are filled in for you.
+- **Quick capture**: `muistio --add "buy milk @friday"` adds a task to today's note without opening the
+  window, and `muistio --capture` opens a small window to write one in. Choose in Settings what it
+  adds, to which note, and under which heading.
 - **From the command line**: `muistio --today` and `muistio --new "Title"`, for keybinds.
 - **Tabs**, restored when you reopen the app.
 
@@ -248,13 +255,18 @@ muistio --today                               # today's daily note
 muistio --new                                 # a new note
 muistio --new "Shopping"                      # a note with a title, or open it if it exists
 muistio --new "Budget" --template Meeting     # a new note from a template
+muistio --add "Buy milk @friday"              # adds a task to today's note, no window
+muistio --add "Bread" --to "Shopping"         # adds it to another note
+wl-paste | muistio --add -                    # adds what's on the clipboard, a line at a time
+muistio --capture                             # a small window to write one line in
 ```
 
-If Muistio is already running, these open in its window. For example, as keybinds in Hyprland:
+If Muistio is already running, notes open in its window. For example, as keybinds in Hyprland:
 
 ```lua
 hl.bind("SUPER + N", hl.dsp.exec_cmd("muistio --new"))
 hl.bind("SUPER + SHIFT + N", hl.dsp.exec_cmd("muistio --today"))
+hl.bind("SUPER + A", hl.dsp.exec_cmd("muistio --capture"))
 ```
 
 ### Opening files
@@ -343,6 +355,7 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 |---|---|
 | `src/templates.*` | Filling in template placeholders |
 | `src/callouts.*` | Callout types, and finding them in a note |
+| `src/duedate.*` | Due dates: finding them in tasks, and understanding “friday” or “in 3 days” |
 | `src/htmltags.*` | HTML in notes, converted to Markdown before rendering |
 | `src/trash.*` | Listing, restoring and deleting what's in the trash |
 | `src/texttools.*` | List and table editing, web page to Markdown conversion for pasting |

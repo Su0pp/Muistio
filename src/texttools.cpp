@@ -1,6 +1,7 @@
 #include "texttools.h"
 
 #include "callouts.h"
+#include "duedate.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -625,6 +626,52 @@ QVariantMap TextTools::setCallout(const QString &text, int s, int e, const QStri
         ++end;
     const int at = posOf(end) + int(lines[end].size());
     return change(text, lines.join(QLatin1Char('\n')), at, at);
+}
+
+namespace {
+const QRegularExpression &taskLineRe()
+{
+    static const QRegularExpression re(QStringLiteral("^\\s*(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+\\[[ xX]\\](?=\\s|$)"));
+    return re;
+}
+} // namespace
+
+QVariantMap TextTools::taskAt(const QString &text, int pos) const
+{
+    const Doc d(text);
+    int l, c;
+    d.locate(pos, l, c);
+    const auto m = taskLineRe().match(d.lines[l]);
+    if (d.code[l] || !m.hasMatch())
+        return {};
+    const DueDate::Found f = DueDate::find(d.lines[l].mid(m.capturedEnd()));
+    return {{"due", f.valid() ? f.date.toString(Qt::ISODate) : QString()}};
+}
+
+QVariantMap TextTools::setDue(const QString &text, int s, int e, const QString &iso) const
+{
+    Doc d(text);
+    int l1, c1, l2, c2;
+    d.locate(s, l1, c1);
+    d.locate(e, l2, c2);
+    const int last = l2 > l1 && c2 == 0 ? l2 - 1 : l2;
+    const QDate date = QDate::fromString(iso, Qt::ISODate);
+    for (int i = l1; i <= last; ++i) {
+        const auto m = taskLineRe().match(d.lines[i]);
+        if (d.code[i] || !m.hasMatch())
+            continue;
+        QString with = DueDate::with(d.lines[i].mid(m.capturedEnd()), date);
+        if (with.isEmpty())
+            with = QStringLiteral(" ");
+        d.lines[i] = d.lines[i].left(m.capturedEnd()) + with;
+    }
+    const QString now = d.text();
+    if (now == text)
+        return {};
+    if (l1 != last)
+        return change(text, now, d.position(l1, 0), d.position(last, int(d.lines[last].size())));
+    const int caret = d.position(l1, qMin(c1, int(d.lines[l1].size())));
+    return change(text, now, caret, caret);
 }
 
 QVariantMap TextTools::toggleTasks(const QString &text, int s, int e) const

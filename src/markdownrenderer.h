@@ -108,6 +108,7 @@ private:
     mutable QVariantList m_calloutRanges;
     QVariantList m_callouts; // the ones in the text being rendered, by number
     QStringList expandCallouts(const QStringList &lines);
+    QStringList markDueDates(QStringList lines) const;
     mutable QVariantList m_embedRanges;
     QStringList m_headingKeys;
 };

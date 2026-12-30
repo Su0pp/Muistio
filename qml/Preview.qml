@@ -223,6 +223,7 @@ Item {
     }
 
     // embedded notes follow edits to them
+    function refresh() { renderer.refresh() }
     Connections {
         target: NoteStore
         function onIndexChanged() { if (pv.embeds.length > 0) renderer.refresh() }

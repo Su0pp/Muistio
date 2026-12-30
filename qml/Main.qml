@@ -171,6 +171,11 @@ ApplicationWindow {
 
     // files, --today and --new from the command line, or a file manager's "Open with"
     function openPaths(list) {
+        if (list.indexOf("capture:") >= 0) {
+            openCapture()
+            list = list.filter(r => r !== "capture:")
+            if (list.length === 0) return       // the main window stays where it is
+        }
         for (const raw of list) {
             const inNewTab = tabs.length > 0
             if (raw === "today:") { openDaily(todayIso(), inNewTab); continue }
@@ -338,6 +343,7 @@ ApplicationWindow {
             calendar.x = Math.min(p.x, win.width - calendar.width - 12)
             calendar.y = p.y
             calendar.selectedIso = NoteStore.isDailyNote(editor.path) ? NoteStore.baseName(editor.path) : ""
+            calendar.forDue = false
             calendar.open()
         }
     }
@@ -346,6 +352,27 @@ ApplicationWindow {
         id: calendar
         parent: win.contentItem
         onPicked: (iso) => win.openDaily(iso)
+    }
+    // choosing a due date, under the thing that was clicked
+    CalendarPopup { id: duePicker; parent: win.contentItem }
+    function pickDue(anchor, rect, current, callback) {
+        const p = anchor.mapToItem(win.contentItem, rect.x, rect.y)
+        const h = 440
+        duePicker.x = Math.max(12, Math.min(p.x, win.width - duePicker.width - 12))
+        duePicker.y = p.y + rect.height + 8 + h > win.height ? Math.max(12, p.y - h - 8) : p.y + rect.height + 8
+        duePicker.pickDue(current, callback)
+    }
+
+    // quick capture (muistio --capture)
+    Loader {
+        id: captureLoader
+        active: false
+        sourceComponent: CaptureWindow { onFinished: captureLoader.active = false }
+        onLoaded: item.start()
+    }
+    function openCapture() {
+        if (captureLoader.active) captureLoader.item.start()
+        else captureLoader.active = true
     }
 
     MouseArea {
@@ -422,6 +449,7 @@ ApplicationWindow {
                 win.openNote(p, true)
                 Qt.callLater(() => editor.revealTask(ordinal))
             }
+            onPickDue: (anchor, rect, current, callback) => win.pickDue(anchor, rect, current, callback)
             onTasksOpenNote: (p) => { sidebar.reveal(p); win.openNote(p, true) }
             onGraphCreate: (name) => {
                 const p = NoteStore.createNamedNote(name, "")
@@ -619,6 +647,8 @@ ApplicationWindow {
             { title: qsTr("Untick all tasks in this section"), icon: "task", available: () => editor.showNote && editor.tasksDone > 0, run: () => editor.setSectionTasks(false) },
             { title: qsTr("Tick all tasks in this note"), icon: "task", available: () => editor.showNote && editor.tasksTotal > 0, run: () => editor.setAllTasks(-1, true) },
             { title: qsTr("Untick all tasks in this note"), icon: "task", available: () => editor.showNote && editor.tasksDone > 0, run: () => editor.setAllTasks(-1, false) },
+            { title: qsTr("Set a due date"), icon: "calendar", shortcut: "Ctrl+D", available: () => editor.canEdit && editor.onTask(), run: () => editor.chooseDue() },
+            { title: qsTr("Quick capture"), icon: "pencil", run: () => win.openCapture() },
             { title: qsTr("Show all tasks"), icon: "task", shortcut: "Ctrl+Shift+T", run: () => win.openTasks() },
             { title: qsTr("Open graph view"), icon: "graph", shortcut: "Ctrl+G", run: () => win.openGraph() },
             { title: qsTr("Show local graph"), icon: "graph", shortcut: "", run: () => win.showPanel("graph") },
@@ -687,6 +717,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: win.showPanel("outline") }
     Shortcut { sequence: "Ctrl+P"; onActivated: palette.open() }
     Shortcut { sequence: "Ctrl+Shift+K"; enabled: editor.showNote; onActivated: editor.setHideDone(!editor.hideDone) }
+    Shortcut { sequence: "Ctrl+D"; enabled: editor.canEdit; onActivated: editor.chooseDue() }
     Shortcut { sequence: "Ctrl+Alt+N"; onActivated: win.newFromTemplate(sidebar.selectedPath) }
     Shortcut { sequence: "Ctrl+Shift+D"; onActivated: win.openDaily(win.todayIso()) }
     Shortcut { sequence: "Ctrl+\\"; onActivated: win.sidebarShown = !win.sidebarShown }

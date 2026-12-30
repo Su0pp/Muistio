@@ -12,6 +12,8 @@
 #include <QTimer>
 #include <QVector>
 
+#include <functional>
+
 // Plain-folder note store: every .md file under rootPath is a note,
 // every (non-hidden) directory is a folder. Exposed to QML as a flattened
 // tree list model.
@@ -102,12 +104,25 @@ public:
     static QSet<int> doneLines(const QStringList &lines);
     // every task in every note, for the tasks view: [{path, name, folder, done,
     // total, tasks: [{ordinal, text, done, indent, heading, level, section,
-    // sectionDone, sectionTotal}]}].
+    // sectionDone, sectionTotal, due}]}].
     // The query takes text and tag: / path: / file: filters, like search.
     Q_INVOKABLE QVariantList taskList(const QString &query) const;
     // ticks or unticks a task from outside the note; `text` guards against the
     // note having changed since the list was made
     Q_INVOKABLE bool setTaskDone(const QString &path, int ordinal, const QString &text, bool done);
+    // due dates: iso is "2026-12-31", or empty for none
+    Q_INVOKABLE bool setTaskDue(const QString &path, int ordinal, const QString &text, const QString &iso);
+    // the days of a month with open tasks due: [{day, tasks: [text]}]
+    Q_INVOKABLE QVariantList dueDays(int year, int month) const;
+    Q_INVOKABLE QString dueLabel(const QString &iso) const;
+    Q_INVOKABLE QVariantList dueSuggestions(const QString &query) const;
+    // quick capture: adds text to today's note or another one, as the settings say.
+    // `to` names a note; empty is the usual place. Returns {ok, name}.
+    Q_INVOKABLE QVariantMap capture(const QString &text, const QString &to = {});
+    // how it would be added: {text, iso, name}
+    Q_INVOKABLE QVariantMap capturePreview(const QString &text) const;
+    // where a capture goes when another Muistio is running (set by main)
+    std::function<QVariantMap(const QString &, const QString &)> captureElsewhere;
     // what a link to a note leads to: {path, title, folder, text, more}; empty for other links
     Q_INVOKABLE QVariantMap linkPreview(const QString &link, const QString &fromPath) const;
     // a note's lines without front matter, or just the ones under a heading
@@ -161,7 +176,7 @@ public:
 
     // outline: [{level, text, pos, done, total}]; done/total count the tasks
     // under the heading, subheadings included
-    Q_INVOKABLE QVariantList outline(const QString &text) const;
+    Q_INVOKABLE static QVariantList outline(const QString &text);
 
     // templates: notes in the templates folder, copied into new notes
     QString templateFolder() const;
@@ -249,8 +264,14 @@ private:
         int markPos = 0; // the space or x between the brackets
         bool done = false;
         int indent = 0;
+        int textPos = 0;
         QString text; // after the checkbox, as written
+        // as shown in lists: without Markdown and its due date
+        QString plain() const;
     };
+    bool changeTask(const QString &path, int ordinal, const QString &text,
+                    const std::function<QString(const QString &, const Task &)> &change);
+    static QString addCaptured(const QString &note, const QString &line, const QString &heading);
     static QVector<Task> parseTasks(const QString &text);
     static QString plainText(QString markdown);
 

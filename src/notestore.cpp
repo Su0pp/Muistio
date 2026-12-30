@@ -1,4 +1,5 @@
 #include "notestore.h"
+#include "duedate.h"
 #include "search.h"
 #include "templates.h"
 #include "trash.h"
@@ -1099,6 +1100,7 @@ QVector<NoteStore::Task> NoteStore::parseTasks(const QString &text)
                 t.done = m.captured(3) != QLatin1String(" ");
                 for (const QChar c : m.captured(2))
                     t.indent += c == QLatin1Char('\t') ? 4 : 1;
+                t.textPos = lineStart + int(m.capturedEnd());
                 t.text = line.mid(m.capturedEnd()).trimmed();
                 out << t;
             }
@@ -1246,13 +1248,15 @@ QVariantList NoteStore::taskList(const QString &query) const
                 sectionDone = hm.value(QStringLiteral("done")).toInt();
                 sectionTotal = hm.value(QStringLiteral("total")).toInt();
             }
-            const QString plain = plainText(t.text);
+            const QString plain = t.plain();
+            const DueDate::Found due = DueDate::find(t.text);
             if (q.hasText() && !plain.contains(q.text, Qt::CaseInsensitive)
                 && !heading.contains(q.text, Qt::CaseInsensitive))
                 continue;
             list << QVariantMap{{"ordinal", t.ordinal}, {"text", plain}, {"done", t.done}, {"indent", t.indent},
                                 {"heading", heading}, {"level", level}, {"section", h},
-                                {"sectionDone", sectionDone}, {"sectionTotal", sectionTotal}};
+                                {"sectionDone", sectionDone}, {"sectionTotal", sectionTotal},
+                                {"due", due.valid() ? due.date.toString(Qt::ISODate) : QString()}};
         }
         if (list.isEmpty())
             continue;
@@ -1262,28 +1266,223 @@ QVariantList NoteStore::taskList(const QString &query) const
     return out;
 }
 
-bool NoteStore::setTaskDone(const QString &path, int ordinal, const QString &text, bool done)
+QString NoteStore::Task::plain() const
+{
+    return plainText(DueDate::strip(text));
+}
+
+bool NoteStore::changeTask(const QString &path, int ordinal, const QString &text,
+                           const std::function<QString(const QString &, const Task &)> &change)
 {
     emit aboutToModifyFiles(); // the editor saves what's on screen first
     bool ok = false;
-    QString now = readFile(path, &ok);
+    const QString now = readFile(path, &ok);
     if (!ok) {
         emit errorOccurred(tr("Couldn't read “%1”").arg(baseName(path)));
         return false;
     }
     const QVector<Task> tasks = parseTasks(now);
-    if (ordinal < 0 || ordinal >= tasks.size() || plainText(tasks[ordinal].text) != text) {
+    if (ordinal < 0 || ordinal >= tasks.size() || tasks[ordinal].plain() != text) {
         emit errorOccurred(tr("That note has changed. The list has been updated, try again."));
         emit indexChanged();
         return false;
     }
-    if (tasks[ordinal].done == done)
+    const QString changed = change(now, tasks[ordinal]);
+    if (changed == now)
         return true;
-    now[tasks[ordinal].markPos] = done ? QLatin1Char('x') : QLatin1Char(' ');
-    if (!writeNote(path, now))
+    if (!writeNote(path, changed))
         return false;
     emit noteChangedOnDisk(path);
     return true;
+}
+
+bool NoteStore::setTaskDone(const QString &path, int ordinal, const QString &text, bool done)
+{
+    return changeTask(path, ordinal, text, [done](QString note, const Task &t) {
+        if (t.done != done)
+            note[t.markPos] = done ? QLatin1Char('x') : QLatin1Char(' ');
+        return note;
+    });
+}
+
+// ---------------------------------------------------------------- due dates
+
+bool NoteStore::setTaskDue(const QString &path, int ordinal, const QString &text, const QString &iso)
+{
+    return changeTask(path, ordinal, text, [&iso](const QString &note, const Task &t) {
+        int end = int(note.indexOf(QLatin1Char('\n'), t.textPos));
+        if (end < 0)
+            end = int(note.size());
+        return note.left(t.textPos)
+               + DueDate::with(note.mid(t.textPos, end - t.textPos), QDate::fromString(iso, Qt::ISODate)) + note.mid(end);
+    });
+}
+
+QVariantList NoteStore::dueDays(int year, int month) const
+{
+    const QString prefix = QStringLiteral("%1-%2-").arg(year, 4, 10, QLatin1Char('0')).arg(month, 2, 10, QLatin1Char('0'));
+    QMap<int, QStringList> days;
+    for (const NoteInfo &n : m_notes) {
+        if (n.tasksDone == n.tasksTotal || !n.text.contains(prefix) || inTemplates(n.path))
+            continue;
+        const QVector<Task> tasks = parseTasks(n.text);
+        for (const Task &t : tasks) {
+            const DueDate::Found due = t.done ? DueDate::Found() : DueDate::find(t.text);
+            if (due.valid() && due.date.year() == year && due.date.month() == month)
+                days[due.date.day()] << t.plain();
+        }
+    }
+    QVariantList out;
+    for (auto it = days.cbegin(); it != days.cend(); ++it)
+        out << QVariantMap{{"day", it.key()}, {"tasks", it.value()}};
+    return out;
+}
+
+QString NoteStore::dueLabel(const QString &iso) const
+{
+    const QDate d = QDate::fromString(iso, Qt::ISODate);
+    return d.isValid() ? DueDate::label(d, QDate::currentDate()) : QString();
+}
+
+QVariantList NoteStore::dueSuggestions(const QString &query) const
+{
+    return DueDate::suggest(query, QDate::currentDate());
+}
+
+// ---------------------------------------------------------------- quick capture
+
+namespace {
+// already Markdown: a list item, task, heading, quote or table row
+bool isMarkedUp(const QString &line)
+{
+    static const QRegularExpression re(QStringLiteral("^(?:[-*+]\\s|\\d+[.)]\\s|#{1,6}\\s|>|\\|)"));
+    return re.match(line).hasMatch();
+}
+QString capturedLine(const QString &text, const QString &as)
+{
+    static const QRegularExpression taskRe(QStringLiteral("^(?:[-*+]|\\d+[.)])\\s+\\[[ xX]\\]\\s"));
+    const QString line = text.trimmed();
+    if (line.isEmpty())
+        return line;
+    if (isMarkedUp(line))
+        return taskRe.match(line).hasMatch() ? DueDate::resolve(line, QDate::currentDate()) : line;
+    if (as == QLatin1String("text"))
+        return line;
+    if (as == QLatin1String("item"))
+        return QStringLiteral("- ") + line;
+    return QStringLiteral("- [ ] ") + DueDate::resolve(line, QDate::currentDate());
+}
+} // namespace
+
+// puts a line at the end of a note, or of the part under a heading
+QString NoteStore::addCaptured(const QString &note, const QString &line, const QString &heading)
+{
+    static const QRegularExpression itemRe(QStringLiteral("^\\s*(?:[-*+]|\\d+[.)])\\s"));
+    static const QRegularExpression emptyItemRe(QStringLiteral("^\\s*[-*+](?:\\s+\\[ \\])?\\s*$"));
+    static const QRegularExpression headingRe(QStringLiteral("^ {0,3}(#{1,6}\\s|=+\\s*$)"));
+    QStringList lines = note.split(QLatin1Char('\n'));
+    int from = 0, to = int(lines.size());
+    if (!heading.isEmpty()) {
+        const QVariantList heads = outline(note);
+        int at = -1;
+        for (int i = 0; i < heads.size() && at < 0; ++i)
+            if (heads[i].toMap().value(QStringLiteral("text")).toString().trimmed().compare(heading, Qt::CaseInsensitive) == 0)
+                at = i;
+        if (at < 0) {
+            while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
+                lines.removeLast();
+            if (!lines.isEmpty())
+                lines << QString();
+            lines << QStringLiteral("## ") + heading << QString() << line << QString();
+            return lines.join(QLatin1Char('\n'));
+        }
+        const auto lineOf = [&](int i) {
+            return int(note.left(heads[i].toMap().value(QStringLiteral("pos")).toInt()).count(QLatin1Char('\n')));
+        };
+        from = lineOf(at);
+        if (at + 1 < heads.size())
+            to = lineOf(at + 1);
+    }
+    int last = to - 1; // the last line with something on it
+    while (last >= from && lines[last].trimmed().isEmpty())
+        --last;
+    if (last < from) // an empty note
+        return line + QLatin1Char('\n');
+    if (emptyItemRe.match(lines[last]).hasMatch() && itemRe.match(line).hasMatch()) {
+        lines[last] = line; // the empty box a template leaves
+    } else {
+        const bool wasList = itemRe.match(lines[last]).hasMatch() || lines[last].startsWith(QLatin1Char(' '))
+                             || lines[last].startsWith(QLatin1Char('\t'));
+        const bool isList = itemRe.match(line).hasMatch();
+        const bool together = wasList == isList && !headingRe.match(lines[last]).hasMatch()
+                              && (isList || !isMarkedUp(line)) && !lines[last].startsWith(QLatin1String("---"));
+        if (!together)
+            lines.insert(++last, QString());
+        lines.insert(++last, line);
+    }
+    if (last + 1 == lines.size())
+        lines << QString();
+    else if (!lines[last + 1].trimmed().isEmpty())
+        lines.insert(last + 1, QString());
+    return lines.join(QLatin1Char('\n'));
+}
+
+QVariantMap NoteStore::capturePreview(const QString &text) const
+{
+    const QString as = m_settings.value(QStringLiteral("captureAs"), QStringLiteral("task")).toString();
+    const QString line = capturedLine(text, as);
+    const QVector<Task> tasks = parseTasks(line);
+    const DueDate::Found due = tasks.isEmpty() ? DueDate::Found() : DueDate::find(tasks.first().text);
+    const QString note = m_settings.value(QStringLiteral("captureNote")).toString().trimmed();
+    return {{"text", line}, {"iso", due.valid() ? due.date.toString(Qt::ISODate) : QString()}, {"name", note}};
+}
+
+QVariantMap NoteStore::capture(const QString &text, const QString &to)
+{
+    if (captureElsewhere) {
+        const QVariantMap done = captureElsewhere(text, to);
+        if (!done.isEmpty())
+            return done;
+        m_settings.sync();
+    }
+    const QString as = m_settings.value(QStringLiteral("captureAs"), QStringLiteral("task")).toString();
+    QStringList added;
+    const QStringList written = text.split(QLatin1Char('\n'));
+    for (const QString &l : written)
+        if (const QString line = capturedLine(l, as); !line.isEmpty())
+            added << line;
+    if (added.isEmpty())
+        return {{"ok", false}};
+
+    emit aboutToModifyFiles(); // the editor saves what's on screen first
+    QString name = to.trimmed();
+    if (name.isEmpty())
+        name = m_settings.value(QStringLiteral("captureNote")).toString().trimmed();
+    QString path;
+    if (name.isEmpty()) {
+        path = openDailyNote(QDate::currentDate().toString(Qt::ISODate));
+        takeNewCursor();
+    } else {
+        path = resolveWikiLink(name, {});
+        if (path.isEmpty())
+            path = createNamedNote(name, {});
+    }
+    if (path.isEmpty())
+        return {{"ok", false}};
+    bool ok = false;
+    QString now = readFile(path, &ok);
+    if (!ok) {
+        emit errorOccurred(tr("Couldn't read “%1”").arg(baseName(path)));
+        return {{"ok", false}};
+    }
+    const QString heading = to.trimmed().isEmpty() ? m_settings.value(QStringLiteral("captureHeading")).toString().trimmed() : QString();
+    for (const QString &line : std::as_const(added))
+        now = addCaptured(now, line, heading);
+    if (!writeNote(path, now))
+        return {{"ok", false}};
+    emit noteChangedOnDisk(path);
+    saveCreated();
+    return {{"ok", true}, {"name", baseName(path)}};
 }
 
 QStringList NoteStore::noteSection(const QString &text, const QString &heading, bool *found)
@@ -2231,7 +2430,7 @@ void NoteStore::removePinned(const QString &path)
 
 // ---------------------------------------------------------------- outline
 
-QVariantList NoteStore::outline(const QString &text) const
+QVariantList NoteStore::outline(const QString &text)
 {
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
     static const QRegularExpression atxRe(QStringLiteral("^ {0,3}(#{1,6})\\s+(.*?)\\s*#*\\s*$"));

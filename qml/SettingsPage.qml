@@ -456,6 +456,34 @@ Popup {
                         }
                     }
                     SettingRow {
+                        title: qsTr("Quick capture adds")
+                        subtitle: qsTr("What muistio --add and muistio --capture write. In tasks, “@friday” becomes a due date")
+                        Choice {
+                            id: captureAs
+                            options: [ { value: "task", label: qsTr("Tasks") }, { value: "item", label: qsTr("List items") }, { value: "text", label: qsTr("Plain text") } ]
+                            value: NoteStore.setting("captureAs", "task")
+                            onPicked: (v) => { NoteStore.setSetting("captureAs", v); captureAs.value = v }
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("Quick capture goes to")
+                        subtitle: qsTr("The name of a note, or empty for today's daily note")
+                        PathField {
+                            value: NoteStore.setting("captureNote", "")
+                            placeholder: qsTr("Today's note")
+                            onCommitted: (t) => NoteStore.setSetting("captureNote", t)
+                        }
+                    }
+                    SettingRow {
+                        title: qsTr("Under the heading")
+                        subtitle: qsTr("Added there, or at the end of the note if this is empty")
+                        PathField {
+                            value: NoteStore.setting("captureHeading", "")
+                            placeholder: qsTr("End of the note")
+                            onCommitted: (t) => NoteStore.setSetting("captureHeading", t.replace(/^#+\s*/, ""))
+                        }
+                    }
+                    SettingRow {
                         title: qsTr("Attachments folder")
                         subtitle: qsTr("Where pasted and dropped files go")
                         PathField {

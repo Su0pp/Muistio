@@ -1,13 +1,17 @@
 #include "markdownhighlighter.h"
 
 #include "callouts.h"
+#include "duedate.h"
 #include "notestore.h"
 #include "colorscheme.h"
 #include "spellchecker.h"
 
 #include <QColor>
 #include <QFileInfo>
+#include <QDate>
 #include <QFont>
+#include <QFontMetricsF>
+#include <QGuiApplication>
 #include <QImageReader>
 #include <QTextBlock>
 #include <QTextDocument>
@@ -564,12 +568,54 @@ void MarkdownHighlighter::highlightImpl(const QString &text)
                     const int textStart = from + m.capturedEnd(4);
                     apply(textStart, len - textStart, m_doneText);
                 }
+                highlightInline(text, from + int(m.capturedEnd(0)));
+                markDue(text, from + int(m.capturedEnd(0)), done);
+                return;
             }
             from += m.capturedEnd(0);
         }
     }
 
     highlightInline(text, from);
+}
+
+// How wide a due date's chip is: icon, text and padding (see DueChip.qml)
+static int dueChipWidth(const QString &label, int baseSize)
+{
+    const int size = qMax(11, int(baseSize * 0.8 + 0.5));
+    QFont f = QGuiApplication::font();
+    f.setPixelSize(size);
+    f.setWeight(QFont::Medium);
+    return int(QFontMetricsF(f).horizontalAdvance(label)) + size + 25;
+}
+
+// A task's due date is coloured as written on the line being edited; on the
+// others the view draws a chip in the space left for it
+void MarkdownHighlighter::markDue(const QString &text, int from, bool done)
+{
+    const DueDate::Found due = DueDate::find(text.mid(from));
+    if (!due.valid())
+        return;
+    const QDate today = QDate::currentDate();
+    const QString state = DueDate::state(due.date, today, done);
+    QTextCharFormat f = colored(state == QLatin1String("done") ? muted : state == QLatin1String("overdue") ? red
+                                : state == QLatin1String("today") ? orange : blue);
+    f.setFontStrikeOut(false);
+    apply(from + due.start, due.length, f);
+    if (due.dateAt > due.start)
+        addHide(from + due.start, due.dateAt - due.start);
+    addHide(from + due.dateAt, due.start + due.length - due.dateAt, dueChipWidth(DueDate::label(due.date, today), m_baseSize));
+}
+
+void MarkdownHighlighter::refreshDates()
+{
+    QTextDocument *doc = document();
+    if (!doc)
+        return;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
+        if (DueDate::find(b.text()).valid())
+            rehighlightBlock(b);
+    emit layoutChanged();
 }
 
 void MarkdownHighlighter::highlightInline(const QString &text, int from)
@@ -751,6 +797,15 @@ QVariantList MarkdownHighlighter::decorations() const
         }
         if (const auto m = listRe.match(text.mid(from)); m.hasMatch()) {
             const int markerPos = pos + from + m.capturedStart(2);
+            const DueDate::Found due = m.capturedLength(4) > 0 ? DueDate::find(text.mid(from + m.capturedEnd(0))) : DueDate::Found();
+            if (due.valid()) {
+                const QDate today = QDate::currentDate();
+                const QString label = DueDate::label(due.date, today);
+                out << QVariantMap{{"type", "due"}, {"pos", pos + from + int(m.capturedEnd(0)) + due.dateAt}, {"block", n},
+                                   {"iso", due.date.toString(Qt::ISODate)}, {"label", label},
+                                   {"state", DueDate::state(due.date, today, m.captured(5) != QLatin1String(" "))},
+                                   {"w", dueChipWidth(label, m_baseSize)}};
+            }
             if (m.capturedLength(4) > 0)
                 out << QVariantMap{{"type", "task"}, {"pos", markerPos}, {"block", n},
                                    {"checked", m.captured(5) != QLatin1String(" ")},

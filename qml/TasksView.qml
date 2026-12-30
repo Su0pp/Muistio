@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Muistio
 
-// Every task from every note, grouped by note and heading. Ticking one here
+// Every task from every note, grouped by note and heading or by due date. Ticking one here
 // changes the note. A task you tick stays in place, struck through, until you
 // leave the view or change the filter, so the list doesn't jump about.
 Item {
@@ -18,6 +18,11 @@ Item {
 
     signal openTask(string path, int ordinal)
     signal openNote(string path)
+    signal pickDue(Item anchor, string current, var callback)
+    property bool byDate: NoteStore.setting("tasksByDate", false)
+    onByDateChanged: { NoteStore.setSetting("tasksByDate", byDate); kept = ({}); rebuild(); list.positionViewAtBeginning() }
+    property var groups: []                   // keys of the groups shown
+    Connections { target: When; function onTodayChanged() { tv.reload() } }
 
     onShowDoneChanged: { NoteStore.setSetting("tasksShowDone", showDone); kept = ({}); rebuild() }
     onVisibleChanged: {
@@ -42,13 +47,13 @@ Item {
         setCollapsed(c)
     }
     readonly property bool anyExpanded: {
-        for (const n of notes) if (!collapsed[rel(n.path)]) return true
+        for (const k of groups) if (!collapsed[k]) return true
         return false
     }
     function toggleAll() {
         const c = Object.assign({}, collapsed)
         const fold = anyExpanded
-        for (const n of notes) { if (fold) c[rel(n.path)] = true; else delete c[rel(n.path)] }
+        for (const k of groups) { if (fold) c[k] = true; else delete c[k] }
         setCollapsed(c)
     }
 
@@ -58,8 +63,44 @@ Item {
         rebuild()
     }
 
+    function dateRows() {
+        const sets = { overdue: [], today: [], later: [], none: [], done: [] }
+        let open = 0, done = 0
+        for (const n of notes)
+            for (const t of n.tasks) {
+                if (t.done) ++done; else ++open
+                const stays = kept[n.path + "|" + t.ordinal]
+                if (t.done && !stays && !showDone) continue
+                const g = t.done && !stays ? "done" : t.due === "" ? "none" : When.dueState(t.due, false)
+                sets[g].push({ n: n, t: t })
+            }
+        openCount = open
+        doneCount = done
+        const titles = { overdue: qsTr("Overdue"), today: qsTr("Today"), later: qsTr("Upcoming"), none: qsTr("No date"), done: qsTr("Done") }
+        const out = [], keys = []
+        for (const g of ["overdue", "today", "later", "none", "done"]) {
+            const set = sets[g]
+            if (set.length === 0) continue
+            // by date; the rest stay in the order of their notes (sorting is stable)
+            if (g !== "none") set.sort((a, b) => a.t.due < b.t.due ? -1 : a.t.due > b.t.due ? 1 : 0)
+            const key = "due:" + g
+            keys.push(key)
+            out.push({ path: "", ordinal: -1, isDone: false, indent: 0, folded: collapsed[key] === true, done: 0, total: 0,
+                       folder: set.length === 1 ? qsTr("1 task") : qsTr("%1 tasks").arg(set.length),
+                       due: "", dueText: "", note: "", kind: "note", key: key, title: titles[g] })
+            if (collapsed[key]) continue
+            for (const e of set)
+                out.push({ path: e.n.path, ordinal: e.t.ordinal, isDone: e.t.done, indent: 0, folded: false, done: 0, total: 0,
+                           folder: "", due: e.t.due, dueText: NoteStore.dueLabel(e.t.due), note: e.n.name,
+                           kind: "task", key: e.n.path + "|" + e.t.ordinal, title: e.t.text })
+        }
+        groups = keys
+        return out
+    }
+
     function makeRows() {
-        const out = []
+        if (byDate) return dateRows()
+        const out = [], keys = []
         let open = 0, done = 0
         for (const n of notes) {
             const nk = rel(n.path)
@@ -69,9 +110,10 @@ Item {
                 if (!t.done || showDone || kept[n.path + "|" + t.ordinal]) shown.push(t)
             }
             if (shown.length === 0) continue
-            const base = { path: n.path, ordinal: -1, isDone: false, indent: 0, folded: false, done: 0, total: 0, folder: "" }
+            const base = { path: n.path, ordinal: -1, isDone: false, indent: 0, folded: false, done: 0, total: 0, folder: "", due: "", dueText: "", note: "" }
             out.push(Object.assign({}, base, { kind: "note", key: nk, title: n.name, folder: n.folder,
                                                done: n.done, total: n.total, folded: collapsed[nk] === true }))
+            keys.push(nk)
             if (collapsed[nk]) continue
             let section = -1
             for (const t of shown) {
@@ -84,11 +126,13 @@ Item {
                 }
                 if (section >= 0 && collapsed[sk]) continue
                 out.push(Object.assign({}, base, { kind: "task", key: n.path + "|" + t.ordinal, title: t.text,
-                                                   ordinal: t.ordinal, isDone: t.done, indent: t.indent }))
+                                                   ordinal: t.ordinal, isDone: t.done, indent: t.indent,
+                                                   due: t.due, dueText: NoteStore.dueLabel(t.due) }))
             }
         }
         openCount = open
         doneCount = done
+        groups = keys
         return out
     }
     function rebuild() {
@@ -99,7 +143,7 @@ Item {
         if (same) {       // only ticks and counts changed: update in place
             for (let i = 0; i < rows.length; ++i) {
                 const m = taskModel.get(i), r = rows[i]
-                for (const k of ["title", "isDone", "done", "total", "folded", "folder", "indent"])
+                for (const k of ["title", "isDone", "done", "total", "folded", "folder", "indent", "due", "dueText", "note"])
                     if (m[k] !== r[k]) taskModel.setProperty(i, k, r[k])
             }
             return
@@ -126,6 +170,13 @@ Item {
         k[path + "|" + ordinal] = true
         kept = k
         NoteStore.setTaskDone(path, ordinal, text, done)
+        reload()
+    }
+
+    // the row may be gone by the time a day is chosen
+    function dueSetter(path, ordinal, text) { return (iso) => setDue(path, ordinal, text, iso) }
+    function setDue(path, ordinal, text, iso) {
+        NoteStore.setTaskDue(path, ordinal, text, iso)
         reload()
     }
 
@@ -158,6 +209,11 @@ Item {
                 color: Theme.muted
                 font.pixelSize: 13
                 elide: Text.ElideRight
+            }
+            Segmented {
+                options: [ { value: false, label: qsTr("By note") }, { value: true, label: qsTr("By date") } ]
+                value: tv.byDate
+                onPicked: (v) => tv.byDate = v
             }
         }
 
@@ -207,7 +263,7 @@ Item {
             IconButton {
                 icon: tv.anyExpanded ? "foldAll" : "chevronDown"
                 size: 38; iconSize: 18
-                tooltip: tv.anyExpanded ? qsTr("Collapse all notes") : qsTr("Expand all notes")
+                tooltip: tv.anyExpanded ? qsTr("Collapse all") : qsTr("Expand all")
                 onClicked: tv.toggleAll()
             }
         }
@@ -236,7 +292,7 @@ Item {
                     wrapMode: Text.Wrap
                     text: filter.text !== "" ? qsTr("No tasks match “%1”").arg(filter.text)
                         : tv.doneCount > 0 ? qsTr("Everything is done.")
-                        : qsTr("No tasks yet. Start a line with “- [ ]” in any note and it shows up here.")
+                        : qsTr("No tasks yet. Start a line with “- [ ]” in any note and it shows up here. Add “@tomorrow” or another day to give it a due date.")
                     color: Theme.muted
                     font.pixelSize: 14
                 }
@@ -256,6 +312,9 @@ Item {
                 required property bool folded
                 required property int done
                 required property int total
+                required property string due
+                required property string dueText
+                required property string note
                 readonly property bool isTask: kind === "task"
                 readonly property bool isNote: kind === "note"
                 readonly property real inset: isNote ? 8 : isTask ? 34 + Math.min(4, Math.floor(indent / 2)) * 20 : 30
@@ -314,17 +373,56 @@ Item {
                     }
                 }
 
+                // which note it's from, and when it's due
+                Row {
+                    id: extras
+                    visible: row.isTask
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    y: 7 + (label.font.pixelSize * 1.3 - height) / 2
+                    spacing: 8
+                    Text {
+                        visible: row.note !== ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, 170)
+                        elide: Text.ElideRight
+                        text: row.note
+                        textFormat: Text.PlainText
+                        color: Theme.muted
+                        font.pixelSize: 12
+                    }
+                    DueChip {
+                        id: chip
+                        visible: row.due !== ""
+                        anchors.verticalCenter: parent.verticalCenter
+                        label: row.dueText
+                        state_: row.due === "" ? "later" : When.dueState(row.due, row.isDone)
+                        onClicked: tv.pickDue(chip, row.due, tv.dueSetter(row.path, row.ordinal, row.title))
+                    }
+                    IconButton {    // always takes up its room, so text doesn't rewrap on hover
+                        id: addDue
+                        visible: row.isTask && row.due === ""
+                        opacity: hov.hovered ? 1 : 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        size: 26; iconSize: 14
+                        icon: "calendar"
+                        tooltip: qsTr("Set a due date")
+                        onClicked: tv.pickDue(addDue, "", tv.dueSetter(row.path, row.ordinal, row.title))
+                    }
+                }
+
                 Text {
                     id: label
                     x: row.inset + (row.isTask ? 30 : 24)
                     y: row.isNote ? 8 + (parent.height - 8 - height) / 2 : (parent.height - height) / 2
-                    width: row.isTask ? row.width - x - 12
+                    width: row.isTask ? row.width - x - 12 - (extras.width > 0 ? extras.width + 10 : 0)
                                       : Math.min(implicitWidth, row.width - x - progress.width - 24)
                     text: row.isTask && row.title === "" ? qsTr("(empty task)") : row.title
                     textFormat: Text.PlainText
                     wrapMode: row.isTask ? Text.Wrap : Text.NoWrap
                     elide: row.isTask ? Text.ElideNone : Text.ElideRight
-                    color: row.isTask ? (row.isDone ? Theme.muted : Theme.fg) : row.isNote ? Theme.fg : Theme.cyan
+                    color: row.isTask ? (row.isDone ? Theme.muted : Theme.fg) : row.key === "due:overdue" ? Theme.red
+                         : row.key === "due:today" ? Theme.orange : row.isNote ? Theme.fg : Theme.cyan
                     font.pixelSize: row.isNote ? 15 : 14
                     font.weight: row.isNote ? Font.DemiBold : row.isTask ? Font.Normal : Font.Medium
                     font.strikeout: row.isTask && row.isDone
@@ -340,7 +438,7 @@ Item {
                     font.pixelSize: 12
                 }
                 IconButton {
-                    visible: row.isNote && hov.hovered
+                    visible: row.isNote && row.path !== "" && hov.hovered
                     anchors.right: progress.left
                     anchors.rightMargin: 6
                     anchors.verticalCenter: label.verticalCenter
@@ -351,7 +449,7 @@ Item {
                 }
                 ProgressBadge {
                     id: progress
-                    visible: !row.isTask
+                    visible: !row.isTask && total > 0
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.verticalCenter: label.verticalCenter

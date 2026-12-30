@@ -41,6 +41,8 @@ public:
     QStringList folded() const { return m_folded; }
     bool hideDone() const { return m_hideDone; }
     void setHideDone(bool on);
+    // the day has changed: what the dates say has too
+    Q_INVOKABLE void refreshDates();
     // for a caret that landed on a hidden task: the nearest line that shows, going
     // forwards or backwards; -1 if the position isn't on one
     Q_INVOKABLE int skipDone(int pos, bool forwards) const;
@@ -90,6 +92,7 @@ private:
     bool m_bareCallout = false; // a callout's first line without a title: the view writes one
 
     struct Hide { int start; int length; qreal gap; };
+    void markDue(const QString &text, int from, bool done);
     void addHide(int start, int length, qreal gap = 0) { m_hides.append({start, length, gap}); }
     void highlightImpl(const QString &text);
     void applyLive(const QString &text);

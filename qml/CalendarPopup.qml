@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Controls
 import Muistio
 
-// Month calendar for daily notes: dots mark days that have a note
+// Month calendar for daily notes and due dates. A purple dot marks a day with a
+// note, an orange one (red once it's late) a day with tasks due.
 Popup {
     id: cal
     property int year: new Date().getFullYear()
@@ -10,6 +11,26 @@ Popup {
     property var noteDays: []
     property string selectedIso: ""
     signal picked(string isoDate)
+    // choosing a task's due date instead of a daily note; "" removes it
+    property bool forDue: false
+    property var onDue: null
+    property var dueDays: ({})                    // day -> the tasks due on it
+    property int hoveredDay: 0
+    function pickDue(current, callback) {
+        forDue = true
+        onDue = callback
+        selectedIso = current
+        const d = current !== "" ? new Date(current + "T00:00") : new Date()
+        year = d.getFullYear(); month = d.getMonth()
+        open()
+    }
+    function choose(iso) {
+        const f = onDue
+        close()
+        if (forDue) { if (f) f(iso) }
+        else picked(iso)
+    }
+    function plusDays(n) { const t = new Date(); return When.iso(new Date(t.getFullYear(), t.getMonth(), t.getDate() + n)) }
 
     padding: 16
     width: 320
@@ -29,7 +50,12 @@ Popup {
 
     function pad(n) { return n < 10 ? "0" + n : "" + n }
     function iso(y, m, d) { return y + "-" + pad(m + 1) + "-" + pad(d) }
-    function refresh() { noteDays = NoteStore.dailyNoteDays(year, month + 1) }
+    function refresh() {
+        noteDays = NoteStore.dailyNoteDays(year, month + 1)
+        const due = {}
+        for (const d of NoteStore.dueDays(year, month + 1)) due[d.day] = d.tasks
+        dueDays = due
+    }
     function shift(delta) {
         let m = month + delta, y = year
         while (m < 0) { m += 12; y-- }
@@ -142,34 +168,93 @@ Popup {
                         font.pixelSize: 13
                         font.weight: day.today || day.selected ? Font.Bold : Font.Normal
                     }
-                    Rectangle {
-                        visible: day.hasNote
+                    readonly property bool hasDue: real && cal.dueDays[modelData] !== undefined
+                    Row {
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 5
-                        width: 5; height: 5; radius: 2.5
-                        color: day.selected ? Theme.onAccent : Theme.purple
+                        spacing: 3
+                        Rectangle {
+                            visible: day.hasNote
+                            width: 5; height: 5; radius: 2.5
+                            color: day.selected ? Theme.onAccent : Theme.purple
+                        }
+                        Rectangle {
+                            visible: day.hasDue
+                            width: 5; height: 5; radius: 2.5
+                            color: day.selected ? Theme.onAccent
+                                 : cal.iso(cal.year, cal.month, day.modelData) < When.today ? Theme.red : Theme.orange
+                        }
                     }
-                    HoverHandler { id: dayHover; enabled: day.real; cursorShape: Qt.PointingHandCursor }
+                    HoverHandler {
+                        id: dayHover
+                        enabled: day.real
+                        cursorShape: Qt.PointingHandCursor
+                        onHoveredChanged: {
+                            if (hovered) cal.hoveredDay = day.modelData
+                            else if (cal.hoveredDay === day.modelData) cal.hoveredDay = 0
+                        }
+                    }
                     MouseArea {
                         id: dayMouse
                         anchors.fill: parent
                         enabled: day.real
-                        onClicked: { cal.picked(cal.iso(cal.year, cal.month, day.modelData)); cal.close() }
+                        onClicked: cal.choose(cal.iso(cal.year, cal.month, day.modelData))
                     }
                 }
             }
         }
 
+        // what's due on the day you point at
+        Text {
+            readonly property var tasks: cal.dueDays[cal.hoveredDay] || []
+            visible: Object.keys(cal.dueDays).length > 0
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            text: tasks.length === 0 ? " " : tasks.length === 1 ? qsTr("Due: %1").arg(tasks[0])
+                : qsTr("%1 due: %2").arg(tasks.length).arg(tasks.join(", "))
+            textFormat: Text.PlainText
+            color: Theme.fgDim
+            font.pixelSize: 12
+        }
+
+        Row {
+            visible: cal.forDue
+            width: parent.width
+            spacing: 4
+            Repeater {
+                model: [ { text: qsTr("Today"), iso: () => cal.plusDays(0) }, { text: qsTr("Tomorrow"), iso: () => cal.plusDays(1) },
+                         { text: qsTr("In a week"), iso: () => cal.plusDays(7) } ]
+                delegate: Rectangle {
+                    required property var modelData
+                    width: (parent.width - 8) / 3
+                    height: 36
+                    radius: qm.pressed ? 8 : 18
+                    color: qm.containsMouse ? Qt.lighter(Theme.surfaceHi2, 1.2) : Theme.surfaceHi2
+                    Behavior on radius { NumberAnimation { duration: Theme.medium; easing.type: Theme.springType } }
+                    Text { anchors.centerIn: parent; text: modelData.text; color: Theme.fg; font.pixelSize: 13; font.weight: Font.Medium }
+                    MouseArea { id: qm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: cal.choose(modelData.iso()) }
+                }
+            }
+        }
         FilledButton {
+            visible: cal.forDue && cal.selectedIso !== ""
+            width: parent.width
+            text: qsTr("Remove due date")
+            icon: "close"
+            tonal: true
+            onClicked: cal.choose("")
+        }
+        FilledButton {
+            visible: !cal.forDue
             width: parent.width
             text: qsTr("Today's note")
             icon: "calendar"
             tonal: true
             onClicked: {
                 const t = new Date()
-                cal.picked(cal.iso(t.getFullYear(), t.getMonth(), t.getDate()))
-                cal.close()
+                cal.choose(cal.iso(t.getFullYear(), t.getMonth(), t.getDate()))
             }
         }
     }
