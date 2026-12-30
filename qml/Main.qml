@@ -40,10 +40,10 @@ ApplicationWindow {
         showInTab(p, newTab === true)
         Qt.callLater(() => editor.placeCursor(cursor))
     }
-    function newFromTemplate(where) { templatePicker.openForNew(Prefs.newNoteInRoot ? "" : where) }
+    function newFromTemplate(where) { templatePicker.get().openForNew(Prefs.newNoteInRoot ? "" : where) }
     function insertTemplate() {
         if (editor.mode === "read") editor.setMode(editor.lastEditMode)
-        templatePicker.openToInsert()
+        templatePicker.get().openToInsert()
     }
     function saveAsTemplate() {
         const p = NoteStore.saveAsTemplate(NoteStore.baseName(editor.path), editor.noteText)
@@ -133,8 +133,8 @@ ApplicationWindow {
         activateTab((currentTab + d + tabs.length) % tabs.length)
     }
     function newTab() {
-        switcher.openInNewTab = true
-        switcher.open()
+        switcher.get().openInNewTab = true
+        switcher.get().open()
     }
     function openGraph() { openSpecial("graph:") }
     function openTasks() { openSpecial("tasks:") }
@@ -291,12 +291,12 @@ ApplicationWindow {
             return
         }
         const dir = NoteStore.isDir(p)
-        confirm.targetPath = p
-        confirm.title = dir ? qsTr("Move folder to trash?") : qsTr("Move note to trash?")
-        confirm.message = dir
+        confirm.get().targetPath = p
+        confirm.get().title = dir ? qsTr("Move folder to trash?") : qsTr("Move note to trash?")
+        confirm.get().message = dir
             ? qsTr("“%1” and everything inside it will be moved to the trash.").arg(NoteStore.baseName(p))
             : qsTr("“%1” will be moved to the trash. You can put it back from there.").arg(NoteStore.baseName(p))
-        confirm.open()
+        confirm.get().open()
     }
 
     // ------------------------------------------------------------- layout
@@ -314,25 +314,25 @@ ApplicationWindow {
         }
         onOpenNote: (path) => win.openFromSidebar(path)
         onOpenNoteNewTab: (path) => win.openNote(path, true)
-        onRequestCheatsheet: cheatsheet.open()
-        onRequestSettings: settings.open()
+        onRequestCheatsheet: cheatsheet.get().open()
+        onRequestSettings: settings.get().open()
         onRequestTasks: win.openTasks()
-        onRequestTrash: trashDialog.open()
-        onRequestMove: (path) => movePicker.openFor(path)
+        onRequestTrash: trashDialog.get().open()
+        onRequestMove: (path) => movePicker.get().openFor(path)
         onOpenMatch: (path, start, length) => {
             win.openNote(path)
             Qt.callLater(() => editor.revealMatch(start, length))
         }
         onRequestReplaceAll: (q, o, r, paths, matches, notes) => {
-            replaceConfirm.query = q
-            replaceConfirm.options = o
-            replaceConfirm.replacement = r
-            replaceConfirm.paths = paths
-            replaceConfirm.title = qsTr("Replace in %1?").arg(notes === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(notes))
-            replaceConfirm.message = (matches === 1 ? qsTr("1 match will be replaced") : qsTr("%1 matches will be replaced").arg(matches))
+            replaceConfirm.get().query = q
+            replaceConfirm.get().options = o
+            replaceConfirm.get().replacement = r
+            replaceConfirm.get().paths = paths
+            replaceConfirm.get().title = qsTr("Replace in %1?").arg(notes === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(notes))
+            replaceConfirm.get().message = (matches === 1 ? qsTr("1 match will be replaced") : qsTr("%1 matches will be replaced").arg(matches))
                                      + (r === "" ? qsTr(" with nothing (deleted).") : qsTr(" with “%1”.").arg(r))
                                      + qsTr(" You can undo this right after.")
-            replaceConfirm.open()
+            replaceConfirm.get().open()
         }
         onRequestNewNote: (where) => win.newNote(where)
         onRequestFromTemplate: (where) => win.newFromTemplate(where)
@@ -340,27 +340,34 @@ ApplicationWindow {
         onRequestDelete: (path) => win.askDelete(path)
         onRequestCalendar: (anchor) => {
             const p = anchor.mapToItem(win.contentItem, 0, anchor.height + 8)
-            calendar.x = Math.min(p.x, win.width - calendar.width - 12)
-            calendar.y = p.y
-            calendar.selectedIso = NoteStore.isDailyNote(editor.path) ? NoteStore.baseName(editor.path) : ""
-            calendar.forDue = false
-            calendar.open()
+            calendar.get().x = Math.min(p.x, win.width - calendar.get().width - 12)
+            calendar.get().y = p.y
+            calendar.get().selectedIso = NoteStore.isDailyNote(editor.path) ? NoteStore.baseName(editor.path) : ""
+            calendar.get().forDue = false
+            calendar.get().open()
         }
     }
 
-    CalendarPopup {
+    Lazy {
         id: calendar
-        parent: win.contentItem
-        onPicked: (iso) => win.openDaily(iso)
+        host: win.contentItem
+        CalendarPopup {
+            parent: win.contentItem
+            onPicked: (iso) => win.openDaily(iso)
+        }
     }
     // choosing a due date, under the thing that was clicked
-    CalendarPopup { id: duePicker; parent: win.contentItem }
+    Lazy {
+        id: duePicker
+        host: win.contentItem
+        CalendarPopup { parent: win.contentItem }
+    }
     function pickDue(anchor, rect, current, callback) {
         const p = anchor.mapToItem(win.contentItem, rect.x, rect.y)
         const h = 440
-        duePicker.x = Math.max(12, Math.min(p.x, win.width - duePicker.width - 12))
-        duePicker.y = p.y + rect.height + 8 + h > win.height ? Math.max(12, p.y - h - 8) : p.y + rect.height + 8
-        duePicker.pickDue(current, callback)
+        duePicker.get().x = Math.max(12, Math.min(p.x, win.width - duePicker.get().width - 12))
+        duePicker.get().y = p.y + rect.height + 8 + h > win.height ? Math.max(12, p.y - h - 8) : p.y + rect.height + 8
+        duePicker.get().pickDue(current, callback)
     }
 
     // quick capture (muistio --capture)
@@ -455,90 +462,111 @@ ApplicationWindow {
                 const p = NoteStore.createNamedNote(name, "")
                 if (p !== "") win.openNote(p, true)
             }
-            onShowCheatsheet: cheatsheet.open()
+            onShowCheatsheet: cheatsheet.get().open()
             onAppShortcut: (id) => win.run(id)
         }
     }
 
-    ConfirmDialog {
+    Lazy {
         id: confirm
-        property string targetPath
-        confirmText: qsTr("Move to trash")
-        confirmIcon: "trash"
-        danger: true
-        onConfirmed: {
-            if (NoteStore.trash(targetPath) && sidebar.selectedPath === targetPath)
-                sidebar.selectedPath = ""
+        host: win.contentItem
+        ConfirmDialog {
+            property string targetPath
+            confirmText: qsTr("Move to trash")
+            confirmIcon: "trash"
+            danger: true
+            onConfirmed: {
+                if (NoteStore.trash(targetPath) && sidebar.selectedPath === targetPath)
+                    sidebar.selectedPath = ""
+            }
         }
     }
 
     function showHistory() {
         if (editor.path === "" || editor.path === "graph:") return
         editor.save()
-        historyDialog.openFor(editor.path)
+        historyDialog.get().openFor(editor.path)
     }
     function showExport() {
         if (editor.path === "" || editor.path === "graph:") return
         editor.save()
-        exportDialog.openFor(editor.path)
+        exportDialog.get().openFor(editor.path)
     }
-    ExportDialog {
+    Lazy {
         id: exportDialog
-        onExported: (file) => snack.show(qsTr("Exported to %1").arg(file.replace(/^\/home\/[^/]+/, "~").replace(/^\/root/, "~")),
-                                         qsTr("Open"), () => Qt.openUrlExternally("file://" + file))
-        onFailed: (message) => snack.show(message)
+        host: win.contentItem
+        ExportDialog {
+            onExported: (file) => snack.show(qsTr("Exported to %1").arg(file.replace(/^\/home\/[^/]+/, "~").replace(/^\/root/, "~")),
+                                             qsTr("Open"), () => Qt.openUrlExternally("file://" + file))
+            onFailed: (message) => snack.show(message)
+        }
     }
 
-    HistoryDialog {
+    Lazy {
         id: historyDialog
-        onRestored: snack.show(qsTr("Restored the earlier version. The text from before is in history too."))
+        host: win.contentItem
+        HistoryDialog {
+            onRestored: snack.show(qsTr("Restored the earlier version. The text from before is in history too."))
+        }
     }
 
-    TrashDialog {
+    Lazy {
         id: trashDialog
-        onRestored: (path) => { sidebar.reveal(path); sidebar.selectedPath = path }
+        host: win.contentItem
+        TrashDialog {
+            onRestored: (path) => { sidebar.reveal(path); sidebar.selectedPath = path }
+        }
     }
 
-    TemplatePicker {
+    Lazy {
         id: templatePicker
-        onNewChosen: (template, title, where) => {
-            const p = NoteStore.createFromTemplate(template, title, where)
-            if (p === "") return
-            openCreated(p, NoteStore.takeNewCursor())
-            if (title === "") Qt.callLater(() => editor.focusTitle())
-        }
-        onInsertChosen: (template) => {
-            const t = NoteStore.fillTemplate(template, editor.path)
-            if (t.text !== undefined) Qt.callLater(() => editor.insertTemplate(t))
+        host: win.contentItem
+        TemplatePicker {
+            onNewChosen: (template, title, where) => {
+                const p = NoteStore.createFromTemplate(template, title, where)
+                if (p === "") return
+                openCreated(p, NoteStore.takeNewCursor())
+                if (title === "") Qt.callLater(() => editor.focusTitle())
+            }
+            onInsertChosen: (template) => {
+                const t = NoteStore.fillTemplate(template, editor.path)
+                if (t.text !== undefined) Qt.callLater(() => editor.insertTemplate(t))
+            }
         }
     }
 
-    MovePicker {
+    Lazy {
         id: movePicker
-        onChosen: (path, folder) => {
-            const moved = NoteStore.move(path, folder)
-            if (moved !== "") sidebar.selectedPath = moved
+        host: win.contentItem
+        MovePicker {
+            onChosen: (path, folder) => {
+                const moved = NoteStore.move(path, folder)
+                if (moved !== "") sidebar.selectedPath = moved
+            }
         }
     }
 
-    ConfirmDialog {
+    Lazy {
         id: replaceConfirm
-        property string query
-        property var options
-        property string replacement
-        property var paths: []
-        confirmText: qsTr("Replace")
-        confirmIcon: "replace"
-        onConfirmed: {
-            const r = NoteStore.replaceInNotes(query, options, replacement, paths)
-            if (r.error) { snack.show(r.error); return }
-            snack.show((r.replaced === 1 ? qsTr("Replaced 1 match") : qsTr("Replaced %1 matches").arg(r.replaced))
-                       + (r.notes === 1 ? qsTr(" in 1 note") : qsTr(" in %1 notes").arg(r.notes)),
-                       qsTr("Undo"), () => {
-                const u = NoteStore.undoReplace()
-                snack.show(u.skipped > 0 ? qsTr("Restored %1 notes; %2 changed since and were left as they are").arg(u.restored).arg(u.skipped)
-                                         : qsTr("Replace undone"))
-            })
+        host: win.contentItem
+        ConfirmDialog {
+            property string query
+            property var options
+            property string replacement
+            property var paths: []
+            confirmText: qsTr("Replace")
+            confirmIcon: "replace"
+            onConfirmed: {
+                const r = NoteStore.replaceInNotes(query, options, replacement, paths)
+                if (r.error) { snack.show(r.error); return }
+                snack.show((r.replaced === 1 ? qsTr("Replaced 1 match") : qsTr("Replaced %1 matches").arg(r.replaced))
+                           + (r.notes === 1 ? qsTr(" in 1 note") : qsTr(" in %1 notes").arg(r.notes)),
+                           qsTr("Undo"), () => {
+                    const u = NoteStore.undoReplace()
+                    snack.show(u.skipped > 0 ? qsTr("Restored %1 notes; %2 changed since and were left as they are").arg(u.restored).arg(u.skipped)
+                                             : qsTr("Replace undone"))
+                })
+            }
         }
     }
 
@@ -550,24 +578,37 @@ ApplicationWindow {
 
     Snackbar { id: snack }
 
-    Cheatsheet {
+    Lazy {
         id: cheatsheet
-        onEditShortcuts: shortcutsDialog.open()
+        host: win.contentItem
+        Cheatsheet {
+            onEditShortcuts: shortcutsDialog.get().open()
+        }
     }
-    ShortcutsDialog { id: shortcutsDialog; onResetAll: resetShortcuts.open() }
-    ConfirmDialog {
+    Lazy {
+        id: shortcutsDialog
+        host: win.contentItem
+        ShortcutsDialog { onResetAll: resetShortcuts.get().open() }
+    }
+    Lazy {
         id: resetShortcuts
-        title: qsTr("Reset all shortcuts?")
-        message: qsTr("Every shortcut goes back to its default.")
-        confirmText: qsTr("Reset")
-        confirmIcon: "undo"
-        onConfirmed: Keymap.resetAll()
+        host: win.contentItem
+        ConfirmDialog {
+            title: qsTr("Reset all shortcuts?")
+            message: qsTr("Every shortcut goes back to its default.")
+            confirmText: qsTr("Reset")
+            confirmIcon: "undo"
+            onConfirmed: Keymap.resetAll()
+        }
     }
 
-    SettingsPage {
+    Lazy {
         id: settings
-        onShowCheatsheet: cheatsheet.open()
-        onShowShortcuts: shortcutsDialog.open()
+        host: win.contentItem
+        SettingsPage {
+            onShowCheatsheet: cheatsheet.get().open()
+            onShowShortcuts: shortcutsDialog.get().open()
+        }
     }
 
     // colours: wallpaper (shared engine with Kansio and Kuva) or Tokyo Night
@@ -603,13 +644,13 @@ ApplicationWindow {
             { title: qsTr("Open today's daily note"), id: "today", icon: "calendar", run: () => win.openDaily(win.todayIso()) },
             { title: qsTr("Open previous daily note"), id: "previousDaily", icon: "chevronLeft", run: () => win.adjacentDaily(-1) },
             { title: qsTr("Open next daily note"), id: "nextDaily", icon: "chevron", run: () => win.adjacentDaily(1) },
-            { title: qsTr("Quick switcher: open a note"), id: "switcher", icon: "search", run: () => switcher.open() },
+            { title: qsTr("Quick switcher: open a note"), id: "switcher", icon: "search", run: () => switcher.get().open() },
             { title: qsTr("Search all notes"), id: "search", icon: "search", run: () => { win.sidebarShown = true; sidebar.showFullSearch() } },
             { title: qsTr("Find in note"), id: "find", icon: "search", available: () => editor.path !== "" || editor.tasksActive, run: () => editor.tasksActive ? editor.focusTasksFilter() : editor.openFind() },
             { title: qsTr("Export as PDF or HTML"), id: "export", icon: "export", available: () => editor.path !== "", run: () => win.showExport() },
             { title: SpellChecker.enabled ? qsTr("Turn spell check off") : qsTr("Turn spell check on"), id: "spell", icon: "spell", available: () => SpellChecker.available, run: () => SpellChecker.enabled = !SpellChecker.enabled },
             { title: qsTr("Note history"), id: "history", icon: "history", available: () => editor.path !== "", run: () => win.showHistory() },
-            { title: qsTr("Move note to…"), id: "move", icon: "folderMove", available: () => NoteStore.isInside(editor.path), run: () => movePicker.openFor(editor.path) },
+            { title: qsTr("Move note to…"), id: "move", icon: "folderMove", available: () => NoteStore.isInside(editor.path), run: () => movePicker.get().openFor(editor.path) },
             { title: qsTr("Replace in note"), id: "replace", icon: "replace", available: () => editor.path !== "" && editor.mode !== "read", run: () => editor.openFind(undefined, true) },
             { title: qsTr("Show tags"), id: "tags", icon: "tag", run: () => { win.sidebarShown = true; sidebar.view = "tags" } },
             { title: qsTr("Toggle sidebar"), id: "sidebar", icon: "sidebar", run: () => win.sidebarShown = !win.sidebarShown },
@@ -621,7 +662,7 @@ ApplicationWindow {
             { title: qsTr("Split view"), id: "split", icon: "split", available: () => editor.path !== "", run: () => editor.setMode("split") },
             { title: qsTr("Pin or unpin this note"), id: "pin", icon: "pin", available: () => editor.path !== "", run: () => NoteStore.togglePin(editor.path) },
             { title: qsTr("Rename this note"), id: "rename", icon: "pencil", available: () => editor.path !== "", run: () => editor.focusTitle() },
-            { title: qsTr("Open the trash"), id: "openTrash", icon: "trash", run: () => trashDialog.open() },
+            { title: qsTr("Open the trash"), id: "openTrash", icon: "trash", run: () => trashDialog.get().open() },
             { title: qsTr("Sort notes by name"), icon: "files", available: () => NoteStore.sortOrder !== "name", run: () => NoteStore.sortOrder = "name" },
             { title: qsTr("Sort notes by last edited"), icon: "files", available: () => NoteStore.sortOrder !== "edited", run: () => NoteStore.sortOrder = "edited" },
             { title: qsTr("Sort notes by created"), icon: "files", available: () => NoteStore.sortOrder !== "created", run: () => NoteStore.sortOrder = "created" },
@@ -655,25 +696,28 @@ ApplicationWindow {
             { title: qsTr("Show local graph"), id: "localGraph", icon: "graph", run: () => win.showPanel("graph") },
             { title: qsTr("Collapse all headings"), id: "foldAll", icon: "foldAll", available: () => editor.showNote, run: () => editor.foldAll() },
             { title: qsTr("Expand all headings"), id: "unfoldAll", icon: "chevronDown", available: () => editor.showNote, run: () => editor.unfoldAll() },
-            { title: qsTr("Formatting cheatsheet"), id: "help", icon: "help", run: () => cheatsheet.open() },
-            { title: qsTr("Keyboard shortcuts"), id: "shortcuts", icon: "keyboard", run: () => shortcutsDialog.open() },
-            { title: qsTr("Settings"), id: "settings", icon: "gear", run: () => settings.open() },
+            { title: qsTr("Formatting cheatsheet"), id: "help", icon: "help", run: () => cheatsheet.get().open() },
+            { title: qsTr("Keyboard shortcuts"), id: "shortcuts", icon: "keyboard", run: () => shortcutsDialog.get().open() },
+            { title: qsTr("Settings"), id: "settings", icon: "gear", run: () => settings.get().open() },
             { title: qsTr("Use wallpaper colours"), icon: "gear", available: () => Prefs.colors !== "wallpaper", run: () => Prefs.colors = "wallpaper" },
             { title: qsTr("Use Tokyo Night colours"), icon: "gear", available: () => Prefs.colors === "wallpaper", run: () => Prefs.colors = "tokyonight" },
-            { title: qsTr("Change notes folder…"), icon: "folder", run: () => settings.open() },
+            { title: qsTr("Change notes folder…"), icon: "folder", run: () => settings.get().open() },
             { title: qsTr("Paste image or file as attachment"), icon: "paste", available: () => editor.showNote, run: () => { if (editor.mode === "read") editor.setMode(editor.lastEditMode); Qt.callLater(() => { if (!editor.pasteAttachment()) snack.show(qsTr("No image or file on the clipboard")) }) } }
         ]
     }
 
-    QuickSwitcher {
+    Lazy {
         id: switcher
-        onChosen: (path, newTab) => { sidebar.reveal(path); win.openNote(path, newTab || switcher.openInNewTab) }
-        onCreateRequested: (name) => {
-            const p = NoteStore.createNamedNote(name, "")
-            if (p !== "") {
-                sidebar.reveal(p)
-                if (editor.mode === "read") editor.setMode(editor.lastEditMode)
-                win.openNote(p, switcher.openInNewTab)
+        host: win.contentItem
+        QuickSwitcher {
+            onChosen: (path, newTab) => { sidebar.reveal(path); win.openNote(path, newTab || switcher.get().openInNewTab) }
+            onCreateRequested: (name) => {
+                const p = NoteStore.createNamedNote(name, "")
+                if (p !== "") {
+                    sidebar.reveal(p)
+                    if (editor.mode === "read") editor.setMode(editor.lastEditMode)
+                    win.openNote(p, switcher.get().openInNewTab)
+                }
             }
         }
     }

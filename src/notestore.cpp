@@ -26,6 +26,17 @@
 #include <QUrl>
 #include <algorithm>
 
+// Every note goes through the functions below, so those look at a line's
+// characters before trying a regular expression on it.
+static bool isFence(QStringView line)
+{
+    qsizetype i = 0;
+    while (i < line.size() && line[i].isSpace())
+        ++i;
+    line = line.mid(i);
+    return line.startsWith(QLatin1String("```")) || line.startsWith(QLatin1String("~~~"));
+}
+
 NoteStore::NoteStore(QObject *parent)
     : QAbstractListModel(parent)
     , m_settings(QStringLiteral("Muistio"), QStringLiteral("Muistio"))
@@ -1075,7 +1086,6 @@ QString NoteStore::createNamedNote(const QString &name, const QString &where)
 // Task lines, numbered the way the reading view numbers them
 QVector<NoteStore::Task> NoteStore::parseTasks(const QString &text)
 {
-    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
     static const QRegularExpression taskRe(
         QStringLiteral("^((\\s*)(?:>\\s?)*(?:[-*+]|\\d+[.)])\\s+)\\[( |x|X)\\](?=\\s|$)"));
     QVector<Task> out;
@@ -1088,10 +1098,11 @@ QVector<NoteStore::Task> NoteStore::parseTasks(const QString &text)
         int lineEnd = int(text.indexOf(QLatin1Char('\n'), lineStart));
         if (lineEnd < 0)
             lineEnd = n;
-        const QString line = text.mid(lineStart, lineEnd - lineStart);
-        if (fenceRe.match(line).hasMatch()) {
+        const QStringView view = QStringView(text).mid(lineStart, lineEnd - lineStart);
+        if (isFence(view)) {
             inFence = !inFence;
-        } else if (!inFence) {
+        } else if (!inFence && view.contains(QLatin1Char('['))) {
+            const QString line = view.toString();
             const auto m = taskRe.match(line);
             if (m.hasMatch()) {
                 Task t;
@@ -1615,21 +1626,24 @@ QString NoteStore::linkAt(const QString &text, int pos) const
 
 QStringList NoteStore::parseLinks(const QString &text)
 {
-    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
     static const QRegularExpression codeRe(QStringLiteral("(`+).+?\\1"));
     static const QRegularExpression wikiRe(QStringLiteral("!?\\[\\[([^\\[\\]|#\\n]*)(?:#[^\\[\\]|\\n]*)?(?:\\|[^\\]\\n]*)?\\]\\]"));
     static const QRegularExpression mdRe(QStringLiteral("(?<!!)\\[[^\\]\\n]*\\]\\(([^)\\s]+\\.md)(?:#[^)\\s]*)?\\)"));
     QStringList out;
+    if (!text.contains(QLatin1Char('[')))
+        return out;
     bool inFence = false;
-    const QStringList lines = text.split(QLatin1Char('\n'));
-    for (QString line : lines) {
-        if (fenceRe.match(line).hasMatch()) {
+    const auto lines = QStringView(text).split(QLatin1Char('\n'));
+    for (const QStringView v : lines) {
+        if (isFence(v)) {
             inFence = !inFence;
             continue;
         }
-        if (inFence)
+        if (inFence || (!v.contains(QLatin1String("[[")) && !v.contains(QLatin1String("]("))))
             continue;
-        line.replace(codeRe, QString());
+        QString line = v.toString();
+        if (line.contains(QLatin1Char('`')))
+            line.replace(codeRe, QString());
         for (auto it = wikiRe.globalMatch(line); it.hasNext();) {
             const QString t = it.next().captured(1).trimmed();
             if (t.isEmpty())
@@ -2231,7 +2245,6 @@ int NoteStore::updateLinksForMoves(const QHash<QString, QString> &moves)
 
 QStringList NoteStore::parseTags(const QString &text)
 {
-    static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
     static const QRegularExpression codeRe(QStringLiteral("(`+).+?\\1"));
     static const QRegularExpression tagRe(QStringLiteral("(?<![\\w#&/(\\]])#([\\p{L}_][\\p{L}\\p{N}_/-]*)"));
     static const QRegularExpression fmInline(QStringLiteral("^tags?\\s*:\\s*(.*)$"), QRegularExpression::CaseInsensitiveOption);
@@ -2290,14 +2303,15 @@ QStringList NoteStore::parseTags(const QString &text)
 
     bool inFence = false;
     for (; i < lines.size(); ++i) {
-        QString line = lines[i];
-        if (fenceRe.match(line).hasMatch()) {
+        if (isFence(lines[i])) {
             inFence = !inFence;
             continue;
         }
-        if (inFence)
+        if (inFence || !lines[i].contains(QLatin1Char('#')))
             continue;
-        line.replace(codeRe, QString());
+        QString line = lines[i];
+        if (line.contains(QLatin1Char('`')))
+            line.replace(codeRe, QString());
         for (auto it = tagRe.globalMatch(line); it.hasNext();)
             add(it.next().captured(1));
     }

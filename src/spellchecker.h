@@ -5,6 +5,7 @@
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QThread>
 #include <QVariantList>
 
 #include <memory>
@@ -57,6 +58,10 @@ private:
     struct HunspellEngine;
     struct VoikkoEngine;
 
+    using Engines = std::vector<std::unique_ptr<Engine>>;
+    static Engines makeEngines(const QStringList &languages);
+    // reads the dictionaries in the background, which can take a while; until
+    // they're there no word counts as wrong. changed() says when.
     void loadEngines();
     void loadPersonal();
     void savePersonal() const;
@@ -65,7 +70,8 @@ private:
     static SpellChecker *s_instance;
     bool m_enabled = true;
     QStringList m_languages;
-    std::vector<std::unique_ptr<Engine>> m_engines;
+    Engines m_engines;
+    QThread *m_loader = nullptr;
     QSet<QString> m_personal;
     QSet<QString> m_ignored;
     mutable QHash<QString, bool> m_cache;

@@ -363,6 +363,8 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 | `src/callouts.*` | Callout types, and finding them in a note |
 | `src/duedate.*` | Due dates: finding them in tasks, and understanding “friday” or “in 3 days” |
 | `src/keymap.*` | Keyboard shortcuts: the defaults, and the ones you've changed |
+| `src/overlaymodel.*` | What the editor draws over the text on screen: checkboxes, bullets, spelling marks |
+| `src/graphlayout.*` | Where notes go in the graph |
 | `src/htmltags.*` | HTML in notes, converted to Markdown before rendering |
 | `src/trash.*` | Listing, restoring and deleting what's in the trash |
 | `src/texttools.*` | List and table editing, web page to Markdown conversion for pasting |

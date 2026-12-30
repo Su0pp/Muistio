@@ -39,18 +39,24 @@ Item {
     property var scrollMemory: ({})
     property string special: ""      // "graph:" or "tasks:" when that tab is showing
     // the note is hidden behind these tabs: the keyboard mustn't stay in it
-    onSpecialChanged: if (special !== "") ed.forceActiveFocus()
+    onSpecialChanged: {
+        if (special === "graph:") graphLoader.used = true
+        if (special === "tasks:") tasksLoader.used = true
+        if (special !== "") ed.forceActiveFocus()
+    }
     readonly property bool graphActive: special === "graph:"
     readonly property bool tasksActive: special === "tasks:"
     readonly property bool showNote: path !== "" && special === ""
     signal taskOpen(string path, int ordinal)
     signal tasksOpenNote(string path)
     signal pickDue(Item anchor, rect where, string current, var callback)
-    function focusTasksFilter() { tasksView.focusFilter() }
+    function focusTasksFilter() { if (tasksLoader.item) tasksLoader.item.focusFilter() }
 
     // tabs (owned by Main)
     property var tabs: []
     property int currentTab: -1
+    // the task list is made again next time; with many notes it's a lot to keep
+    onTabsChanged: if (tabs.indexOf("tasks:") < 0) tasksLoader.used = false
     signal tabActivated(int index)
     signal tabClosed(int index)
     signal newTabRequested()
@@ -222,7 +228,6 @@ Item {
 
     // live preview bookkeeping
     property var decos: []
-    property var spellMarks: []          // misspelled words: [{pos, length}]
     property int layoutRev: 0
     property int activeFirst: -1
     property int activeLast: -1
@@ -330,8 +335,31 @@ Item {
     }
     Timer { id: outlineTimer; interval: 300; onTriggered: { ed.updateOutline(); if (ed.mode === "live") hl.applyFolds() } }
     Timer { id: foldTimer; interval: 150; onTriggered: if (ed.mode === "live") hl.applyFolds() }
-    Timer { id: decoTimer; interval: 90; onTriggered: { ed.decos = ed.mode === "live" ? hl.decorations() : []; ed.bumpLayout() } }
-    Timer { id: spellTimer; interval: 60; onTriggered: { ed.spellMarks = hl.misspellings(); ed.bumpLayout() } }
+    Timer { id: decoTimer; interval: 30; onTriggered: ed.updateOverlays() }
+    Timer { id: spellTimer; interval: 60; onTriggered: ed.updateOverlays() }
+    // Checkboxes, bullets, spelling marks and so on are only made for the lines
+    // on screen and a screenful either side; long notes have thousands.
+    OverlayModel { id: decoModel }
+    OverlayModel { id: spellModel }
+    property real coveredFrom: 0
+    property real coveredTo: 0
+    function updateOverlays() {
+        const h = flick.height, top = flick.contentY - area.y
+        coveredFrom = top - h
+        coveredTo = top + 2 * h
+        const from = area.positionAt(0, coveredFrom), to = area.positionAt(area.width, coveredTo)
+        decos = mode === "live" && path !== "" ? hl.decorations(from, to) : []
+        decoModel.setItems(decos)
+        spellModel.setItems(hl.misspellings(from, to))
+        bumpLayout()
+    }
+    function clearOverlays() { decos = []; decoModel.setItems([]); spellModel.setItems([]) }
+    // scrolled close to the edge of what's covered
+    function checkOverlays() {
+        const h = flick.height, top = flick.contentY - area.y
+        if ((top - h * 0.4 < coveredFrom && coveredFrom > 0) || (top + h * 1.4 > coveredTo && coveredTo < area.height))
+            updateOverlays()
+    }
     Connections {
         target: preview.flick
         function onContentYChanged() { if (ed.mode === "read") ed.updateActiveHeading() }
@@ -491,8 +519,8 @@ Item {
     function updateAutocomplete() {
         if (loading || !area.activeFocus || area.selectionStart !== area.selectionEnd) { acActive = false; return }
         const pos = area.cursorPosition
-        const ls = area.text.lastIndexOf("\n", pos - 1) + 1
-        const before = area.text.substring(ls, pos)
+        const before = hl.lineBefore(pos)       // not area.text: that copies the whole note
+        const ls = pos - before.length
         // "@…" in a task: a due date
         const at = /^\s*(?:>\s?)*(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s(?:.*\s)?@([^@{]{0,20})$/.exec(before)
         if (at) {
@@ -573,8 +601,7 @@ Item {
             scrollMemory[path] = flick.contentY
         }
         loading = true
-        decos = []                // overlays belong to the previous note
-        spellMarks = []
+        clearOverlays()           // they belong to the previous note
         activeFirst = activeLast = -1
         path = p
         area.text = NoteStore.readNote(p)
@@ -614,7 +641,7 @@ Item {
 
     function closeNote() {
         save()
-        decos = []
+        clearOverlays()
         loading = true
         path = ""
         area.text = ""
@@ -953,7 +980,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ThinScrollBar {}
 
-        onContentYChanged: LinkHover.dismiss()
+        onContentYChanged: { LinkHover.dismiss(); ed.checkOverlays() }
+        onHeightChanged: ed.refreshDecos()
 
         function ensureVisible(r) {
             const margin = 24
@@ -1042,14 +1070,15 @@ Item {
             }
 
             onContentHeightChanged: ed.bumpLayout()
-            onWidthChanged: ed.bumpLayout()
+            onWidthChanged: { ed.bumpLayout(); ed.refreshDecos() }
 
             // ---- spelling: a red squiggle under each misspelled word
             Repeater {
-                model: ed.showNote && ed.editing ? ed.spellMarks : []
+                model: ed.showNote && ed.editing ? spellModel : null
                 delegate: Shape {
                     id: squiggle
-                    required property var modelData
+                    required property var overlay
+                    readonly property var modelData: overlay
                     readonly property rect a: (ed.layoutRev, modelData.pos + modelData.length <= area.length
                                                ? area.positionToRectangle(modelData.pos) : Qt.rect(0, -1000, 0, 0))
                     readonly property rect b: (ed.layoutRev, modelData.pos + modelData.length <= area.length
@@ -1103,10 +1132,11 @@ Item {
 
             // ---- live preview overlays: checkboxes, bullets, quote bars, rules, images, fold arrows
             Repeater {
-                model: ed.mode === "live" && ed.showNote ? ed.decos : []
+                model: ed.mode === "live" && ed.showNote ? decoModel : null
                 delegate: Item {
                     id: deco
-                    required property var modelData
+                    required property var overlay
+                    readonly property var modelData: overlay
                     readonly property rect r: (ed.layoutRev, modelData.pos <= area.length ? area.positionToRectangle(modelData.pos) : Qt.rect(0, -1000, 0, 0))
                     readonly property bool lineActive: modelData.block >= ed.activeFirst && modelData.block <= ed.activeLast
                     readonly property string kind: modelData.type
@@ -1227,8 +1257,7 @@ Item {
                         readonly property rect end: {
                             ed.layoutRev
                             if (!head || deco.modelData.pos > area.length) return Qt.rect(0, 0, 0, 0)
-                            const nl = area.text.indexOf("\n", deco.modelData.pos)
-                            return area.positionToRectangle(nl < 0 ? area.length : nl)
+                            return area.positionToRectangle(hl.lineEnd(deco.modelData.pos))
                         }
                         visible: Prefs.showProgress && total > 0
                         done: head ? head.done || 0 : 0
@@ -2103,30 +2132,39 @@ Item {
     }
 
     // ---------------------------------------------------------- graph tab
-    GraphView {
+    Loader {
+        id: graphLoader
+        property bool used: false       // made when its tab is first opened
+        active: used
         anchors.top: toolbar.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 6
-        visible: ed.graphActive
-        centerPath: ed.path
-        onOpenNote: (p, newTab) => ed.graphOpen(p, newTab)
-        onCreateNote: (name) => ed.graphCreate(name)
+        sourceComponent: GraphView {
+            visible: ed.graphActive
+            centerPath: ed.path
+            onOpenNote: (p, newTab) => ed.graphOpen(p, newTab)
+            onCreateNote: (name) => ed.graphCreate(name)
+        }
     }
 
     // ---------------------------------------------------------- tasks tab
-    TasksView {
-        id: tasksView
+    Loader {
+        id: tasksLoader
+        property bool used: false
+        active: used
         anchors.top: toolbar.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 6
-        visible: ed.tasksActive
-        onOpenTask: (p, ordinal) => ed.taskOpen(p, ordinal)
-        onOpenNote: (p) => ed.tasksOpenNote(p)
-        onPickDue: (anchor, current, callback) => ed.pickDue(anchor, Qt.rect(0, 0, anchor.width, anchor.height), current, callback)
+        sourceComponent: TasksView {
+            visible: ed.tasksActive
+            onOpenTask: (p, ordinal) => ed.taskOpen(p, ordinal)
+            onOpenNote: (p) => ed.tasksOpenNote(p)
+            onPickDue: (anchor, current, callback) => ed.pickDue(anchor, Qt.rect(0, 0, anchor.width, anchor.height), current, callback)
+        }
     }
 
     // --------------------------------------------------------- empty state

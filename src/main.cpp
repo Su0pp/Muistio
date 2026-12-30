@@ -14,7 +14,9 @@
 #include "markdownrenderer.h"
 #include "colorscheme.h"
 #include "exporter.h"
+#include "graphlayout.h"
 #include "keymap.h"
+#include "overlaymodel.h"
 #include "spellchecker.h"
 #include "texttools.h"
 #include "notestore.h"
@@ -260,6 +262,8 @@ int main(int argc, char *argv[])
     SpellChecker spell; // before any highlighter, which connects to it
     qmlRegisterSingletonInstance("Muistio", 1, 0, "SpellChecker", &spell);
     qmlRegisterSingletonInstance("Muistio", 1, 0, "Exporter", &exporter);
+    qmlRegisterType<GraphLayout>("Muistio", 1, 0, "GraphLayout");
+    qmlRegisterType<OverlayModel>("Muistio", 1, 0, "OverlayModel");
     qmlRegisterType<MarkdownHighlighter>("Muistio", 1, 0, "MarkdownHighlighter");
     MarkdownRenderer::setStore(&store);
     MarkdownHighlighter::setStore(&store);

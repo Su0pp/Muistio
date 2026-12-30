@@ -5,6 +5,7 @@
 #include <QRegularExpression>
 #include <QSyntaxHighlighter>
 #include <QSet>
+#include <QTextBlock>
 #include <QTextCharFormat>
 #include <QTimer>
 
@@ -52,8 +53,12 @@ public:
     // Live preview: lines touched by [start, end] show their raw Markdown
     Q_INVOKABLE void setActiveRange(int startPos, int endPos);
     Q_INVOKABLE int blockAt(int pos) const;
-    // Things to draw over hidden markup: [{type, pos, block, ...}]
-    Q_INVOKABLE QVariantList decorations() const;
+    // Things to draw over hidden markup: [{id, type, pos, block, ...}]. Only the lines
+    // between two positions; embedded notes always, as their height is needed.
+    Q_INVOKABLE QVariantList decorations(int from, int to) const;
+    // the end of the line at a position, and a line's text up to a position
+    Q_INVOKABLE int lineEnd(int pos) const;
+    Q_INVOKABLE QString lineBefore(int pos) const;
     // Folding: re-apply after edits; key of the fold hiding pos ("" if visible)
     Q_INVOKABLE void applyFolds();
     // live preview: the view reports how tall an embedded note's card is
@@ -68,9 +73,9 @@ public:
     Q_INVOKABLE void setCaret(int pos);
     Q_INVOKABLE QVariantMap misspelledAt(int pos) const;
     Q_INVOKABLE void replaceWord(int start, int length, const QString &with);
-    // every misspelled word: [{pos, length}] (the view draws the squiggles;
+    // the misspelled words between two positions: [{id, pos, length}] (the view draws the squiggles;
     // Qt Quick can't draw coloured wavy underlines itself)
-    Q_INVOKABLE QVariantList misspellings() const;
+    Q_INVOKABLE QVariantList misspellings(int from, int to) const;
 
 signals:
     void spellingChanged();
@@ -89,6 +94,7 @@ protected:
 private:
     void collapseEmptyHidden();
     enum State { Normal = 0, InFence = 1, InFrontMatter = 2, InCallout = 3, InCalloutFence = 4 };
+    bool m_hasEmbeds = false, m_hasCallouts = false; // seen in this note, so worth looking for
     bool m_bareCallout = false; // a callout's first line without a title: the view writes one
 
     struct Hide { int start; int length; qreal gap; };
@@ -128,7 +134,9 @@ private:
     int m_caretRevision = -1;
     struct Word { int start; int length; };
     QVector<Word> misspelled(const QString &text, int caretInBlock, bool *skippedAtCaret = nullptr) const;
-    void markMisspelled(const QString &text);              // ![[Note]] line in the block being highlighted
+    bool hasProse(int blockNumber, int state, int previousState) const;
+    void checkSpelling();
+    void markMisspelled(QTextBlock b, const QString &text);              // ![[Note]] line in the block being highlighted
     QHash<QString, int> m_embedHeights;
     bool isNoteEmbed(const QString &wiki) const;
     mutable QHash<QString, QSize> m_imageSizes;

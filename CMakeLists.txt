@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(muistio VERSION 0.21.0 LANGUAGES CXX)
+project(muistio VERSION 0.22.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +25,8 @@ qt_add_executable(muistio
     src/callouts.h src/callouts.cpp
     src/duedate.h src/duedate.cpp
     src/keymap.h src/keymap.cpp
+    src/graphlayout.h src/graphlayout.cpp
+    src/overlaymodel.h src/overlaymodel.cpp
     src/spellchecker.h src/spellchecker.cpp
     src/markdownhighlighter.h src/markdownhighlighter.cpp
     src/markdownrenderer.h src/markdownrenderer.cpp
@@ -49,6 +51,7 @@ qt_add_resources(muistio "muistio_qml"
         qml/TasksView.qml
         qml/CalloutCards.qml
         qml/DueChip.qml
+        qml/Lazy.qml
         qml/ShortcutsDialog.qml
         qml/CaptureWindow.qml
         qml/CaptureApp.qml

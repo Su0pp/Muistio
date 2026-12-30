@@ -135,6 +135,10 @@ SpellChecker::SpellChecker(QObject *parent)
 
 SpellChecker::~SpellChecker()
 {
+    if (m_loader) {
+        m_loader->disconnect(this);
+        m_loader->wait();
+    }
     if (s_instance == this)
         s_instance = nullptr;
 }
@@ -154,6 +158,7 @@ void SpellChecker::setEnabled(bool on)
         return;
     m_enabled = on;
     QSettings(QStringLiteral("Muistio"), QStringLiteral("Muistio")).setValue(QStringLiteral("spellCheck"), on);
+    loadEngines(); // nothing is kept in memory while it's off
     emit changed();
 }
 
@@ -236,7 +241,28 @@ void SpellChecker::loadEngines()
 {
     m_engines.clear();
     m_cache.clear();
-    for (const QString &code : std::as_const(m_languages)) {
+    if (m_loader) // an earlier choice of languages, no longer wanted
+        m_loader->disconnect(this);
+    m_loader = nullptr;
+    if (!m_enabled || m_languages.isEmpty())
+        return;
+    auto made = std::make_shared<Engines>();
+    QThread *t = QThread::create([made, languages = m_languages] { *made = makeEngines(languages); });
+    m_loader = t;
+    connect(t, &QThread::finished, t, &QObject::deleteLater);
+    connect(t, &QThread::finished, this, [this, made] {
+        m_loader = nullptr;
+        m_engines = std::move(*made);
+        m_cache.clear();
+        emit changed();
+    });
+    t->start(QThread::LowPriority);
+}
+
+SpellChecker::Engines SpellChecker::makeEngines(const QStringList &languages)
+{
+    Engines engines;
+    for (const QString &code : languages) {
 #ifdef MUISTIO_HAVE_VOIKKO
         if (code == QLatin1String("fi") || code.startsWith(QLatin1String("fi_"))) {
             const char *err = nullptr;
@@ -250,7 +276,7 @@ void SpellChecker::loadEngines()
                 voikkoSetBooleanOption(v, VOIKKO_OPT_ACCEPT_FIRST_UPPERCASE, 1);
                 voikkoSetBooleanOption(v, VOIKKO_OPT_ACCEPT_ALL_UPPERCASE, 1);
                 voikkoSetBooleanOption(v, VOIKKO_OPT_IGNORE_DOT, 1);
-                m_engines.push_back(std::move(e));
+                engines.push_back(std::move(e));
                 continue;
             }
         }
@@ -275,11 +301,12 @@ void SpellChecker::loadEngines()
             }
             e->code = code;
             e->engine = QStringLiteral("Hunspell");
-            m_engines.push_back(std::move(e));
+            engines.push_back(std::move(e));
             break;
         }
 #endif
     }
+    return engines;
 }
 
 QString SpellChecker::dictionaryFile() const

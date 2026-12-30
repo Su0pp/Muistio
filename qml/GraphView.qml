@@ -26,8 +26,6 @@ Item {
     property var adj: []
     property var px: []
     property var py: []
-    property var vx: []
-    property var vy: []
     property var cache: ({})            // key -> {x, y}: keeps the layout stable across reloads
     property real zoom: 1
     property real panX: 0
@@ -78,11 +76,16 @@ Item {
                 x.push(Math.cos(a) * r); y.push(Math.sin(a) * r)
             }
         }
+        // saving a note reloads the graph, but usually nothing in it has changed
+        const same = ns.length === nodes.length && es.length === edges.length
+                     && ns.every((n, i) => key(n) === key(nodes[i])) && es.every((e, i) => e[0] === edges[i][0] && e[1] === edges[i][1])
+        const known = ns.filter(n => cache[key(n)]).length
         nodes = ns; edges = es; adj = ax
-        px = x; py = y
-        vx = new Array(ns.length).fill(0); vy = new Array(ns.length).fill(0)
         hovered = -1
-        alpha = 1
+        if (same) { canvas.requestPaint(); return }
+        px = x; py = y
+        layout.start(x, y, es)
+        alpha = known > ns.length * 0.8 ? 0.4 : 1       // a few new ones only need a nudge
         sim.start()
     }
 
@@ -110,47 +113,20 @@ Item {
     }
     function nextGrouping() { groupBy = groupBy === "" ? "folder" : groupBy === "folder" ? "tag" : "" }
 
+    GraphLayout { id: layout }
+    function readLayout() {
+        px = new Float64Array(layout.xs())
+        py = new Float64Array(layout.ys())
+    }
     function tick() {
         const n = nodes.length
-        if (n === 0) return
-        const x = px, y = py, ux = vx, uy = vy, a = alpha
-        // repulsion
-        for (let i = 0; i < n; ++i) {
-            for (let j = i + 1; j < n; ++j) {
-                let dx = x[i] - x[j], dy = y[i] - y[j]
-                let d2 = dx * dx + dy * dy
-                if (d2 > 160000) continue
-                if (d2 < 0.01) { dx = Math.random() - 0.5; dy = Math.random() - 0.5; d2 = 0.5 }
-                const f = 1400 * a / d2
-                ux[i] += dx * f; uy[i] += dy * f
-                ux[j] -= dx * f; uy[j] -= dy * f
-            }
-        }
-        // springs
-        for (const e of edges) {
-            const i = e[0], j = e[1]
-            const dx = x[j] - x[i], dy = y[j] - y[i]
-            const d = Math.sqrt(dx * dx + dy * dy) || 0.01
-            const f = (d - 70) * 0.05 * a / d
-            ux[i] += dx * f; uy[i] += dy * f
-            ux[j] -= dx * f; uy[j] -= dy * f
-        }
-        // gravity, damping, integrate
-        for (let i = 0; i < n; ++i) {
-            ux[i] -= x[i] * 0.012 * a
-            uy[i] -= y[i] * 0.012 * a
-            ux[i] *= 0.55; uy[i] *= 0.55
-            if (i === dragging) { ux[i] = 0; uy[i] = 0; continue }
-            const sp = Math.sqrt(ux[i] * ux[i] + uy[i] * uy[i])
-            if (sp > 30) { ux[i] *= 30 / sp; uy[i] *= 30 / sp }
-            x[i] += ux[i]; y[i] += uy[i]
-        }
-        alpha = dragging >= 0 ? Math.max(alpha, 0.15) : alpha * 0.982
-        if (alpha < 0.008) {
-            alpha = 0
+        if (n === 0) { sim.stop(); return }
+        alpha = layout.step(alpha, dragging, n > 1500 ? 140 : 24)     // fewer, bigger steps when each frame is slow to draw
+        readLayout()
+        if (alpha === 0) {
             sim.stop()
             if (!userMoved) fit()
-            for (let i = 0; i < n; ++i) cache[key(nodes[i])] = { x: x[i], y: y[i] }
+            for (let i = 0; i < n; ++i) cache[key(nodes[i])] = { x: px[i], y: py[i] }
         }
         if (fitPending && !userMoved && (alpha < 0.3 || alpha === 0)) { fitPending = false; fit() }
     }
@@ -185,6 +161,7 @@ Item {
         return best
     }
 
+    Component.onCompleted: if (visible) reloadTimer.restart()
     onVisibleChanged: if (visible) { fitPending = true; userMoved = false; reloadTimer.restart() }
     onCenterPathChanged: if (local) { fitPending = true; userMoved = false; reloadTimer.restart() } else canvas.requestPaint()
     onDepthChanged: { NoteStore.setSetting("graphDepth", depth); userMoved = false; fitPending = true; reloadTimer.restart() }
@@ -218,56 +195,84 @@ Item {
             const h = gv.hovered
             const isNeighbour = i => h >= 0 && gv.adj[h].indexOf(i) >= 0
             const xs = [], ys = []
-            for (let i = 0; i < n; ++i) { xs.push(gv.sx(i)); ys.push(gv.sy(i)) }
+            const shown = []            // the ones on screen
+            for (let i = 0; i < n; ++i) {
+                const x = gv.sx(i), y = gv.sy(i)
+                xs.push(x); ys.push(y)
+                if (x > -80 && y > -40 && x < width + 80 && y < height + 40) shown.push(i)
+            }
 
             // edges
             ctx.lineWidth = 1
-            for (const e of gv.edges) {
-                const hot = h >= 0 && (e[0] === h || e[1] === h)
+            // all in one go, then the ones of the note under the pointer. Thousands of
+            // links take long to draw, so then only once the notes have stopped moving.
+            const drawLinks = gv.edges.length < 4000 || !sim.running
+            for (const hot of !drawLinks ? [] : h >= 0 ? [false, true] : [false]) {
                 ctx.strokeStyle = hot ? Theme.purple : (h >= 0 ? Theme.surface : Theme.outline)
                 ctx.lineWidth = hot ? 1.6 : 1
                 ctx.beginPath()
-                ctx.moveTo(xs[e[0]], ys[e[0]])
-                ctx.lineTo(xs[e[1]], ys[e[1]])
+                for (const e of gv.edges) {
+                    if ((h >= 0 && (e[0] === h || e[1] === h)) !== hot) continue
+                    const x0 = xs[e[0]], y0 = ys[e[0]], x1 = xs[e[1]], y1 = ys[e[1]]
+                    if ((x0 < 0 && x1 < 0) || (y0 < 0 && y1 < 0) || (x0 > width && x1 > width) || (y0 > height && y1 > height)) continue
+                    ctx.moveTo(x0, y0)
+                    ctx.lineTo(x1, y1)
+                }
                 ctx.stroke()
             }
 
-            // nodes
-            for (let i = 0; i < n; ++i) {
+            // nodes: the ones that look the same together
+            const grouped = gv.groupBy !== ""
+            const looks = {}
+            let current = -1
+            for (const i of shown) {
                 const node = gv.nodes[i]
-                const current = node.path !== "" && node.path === gv.centerPath
-                const grouped = gv.groupBy !== ""
+                const isCurrent = node.path !== "" && node.path === gv.centerPath
                 let c = node.unresolved ? Theme.muted : grouped ? gv.groupColor(node.group) : Theme.blue
                 let a = 1
-                if (current && !grouped) c = Theme.orange
+                if (isCurrent) { current = i; if (!grouped) c = Theme.orange }
                 if (gv.hotGroup > -2 && (node.unresolved || node.group !== gv.hotGroup)) a = 0.2
                 if (h >= 0) {
                     if (i === h) c = grouped ? Theme.fg : Theme.purple
-                    else if (!isNeighbour(i) && !current) a = 0.25
+                    else if (!isNeighbour(i) && !isCurrent) a = 0.25
                 }
-                ctx.globalAlpha = a
-                ctx.fillStyle = c
+                const look = c + a
+                if (!looks[look]) looks[look] = { color: c, alpha: a, nodes: [] }
+                looks[look].nodes.push(i)
+            }
+            for (const k in looks) {
+                ctx.globalAlpha = looks[k].alpha
+                ctx.fillStyle = looks[k].color
                 ctx.beginPath()
-                ctx.arc(xs[i], ys[i], gv.radius(i), 0, Math.PI * 2)
-                ctx.fill()
-                if (current) {
-                    ctx.strokeStyle = grouped ? Theme.fg : Theme.orange
-                    ctx.lineWidth = 2
-                    ctx.beginPath()
-                    ctx.arc(xs[i], ys[i], gv.radius(i) + 4, 0, Math.PI * 2)
-                    ctx.stroke()
+                for (const i of looks[k].nodes) {
+                    const rad = gv.radius(i)
+                    ctx.moveTo(xs[i] + rad, ys[i])
+                    ctx.arc(xs[i], ys[i], rad, 0, Math.PI * 2)
                 }
+                ctx.fill()
+            }
+            if (current >= 0) {
+                ctx.globalAlpha = 1
+                ctx.strokeStyle = grouped ? Theme.fg : Theme.orange
+                ctx.lineWidth = 2
+                ctx.beginPath()
+                ctx.arc(xs[current], ys[current], gv.radius(current) + 4, 0, Math.PI * 2)
+                ctx.stroke()
             }
 
             // labels
             ctx.font = "12px sans-serif"
             ctx.textAlign = "center"
             ctx.textBaseline = "top"
-            for (let i = 0; i < n; ++i) {
+            // with hundreds on screen names would only cover each other: the most linked ones get theirs
+            const crowded = shown.length > 200
+            const enough = crowded ? shown.map(i => gv.nodes[i].degree).sort((a, b) => b - a)[60] : 0
+            for (const i of shown) {
                 const node = gv.nodes[i]
                 const current = node.path !== "" && node.path === gv.centerPath
                 const faded = gv.hotGroup > -2 && (node.unresolved || node.group !== gv.hotGroup)
-                const show = gv.zoom > 1.05 || n <= 30 || i === h || isNeighbour(i) || current || node.degree >= 4
+                const show = i === h || isNeighbour(i) || current
+                             || (crowded ? node.degree > enough : gv.zoom > 1.05 || n <= 30 || node.degree >= 4)
                 if (!show) continue
                 ctx.globalAlpha = faded || h >= 0 && i !== h && !isNeighbour(i) && !current ? 0.25 : 1
                 ctx.fillStyle = i === h ? Theme.fg : (node.unresolved ? Theme.muted : Theme.fgDim)
@@ -303,8 +308,8 @@ Item {
             }
             if (gv.dragging >= 0) {
                 if (Math.abs(m.x - pressX) + Math.abs(m.y - pressY) > 3) {
-                    gv.px[gv.dragging] = (m.x - gv.width / 2 - gv.panX) / gv.zoom
-                    gv.py[gv.dragging] = (m.y - gv.height / 2 - gv.panY) / gv.zoom
+                    layout.place(gv.dragging, (m.x - gv.width / 2 - gv.panX) / gv.zoom, (m.y - gv.height / 2 - gv.panY) / gv.zoom)
+                    gv.readLayout()
                     gv.alpha = Math.max(gv.alpha, 0.25)
                     sim.start()
                 }

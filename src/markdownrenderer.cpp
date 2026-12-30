@@ -1500,8 +1500,14 @@ void MarkdownRenderer::render()
     if (!doc)
         return;
     loadColors();
-    doc->setMarkdown(preprocess(m_markdown), kDialect);
+    const QString text = preprocess(m_markdown);
+    // As one edit: otherwise Qt lays the page out again for every line it adds,
+    // which took a second for a long note.
+    QTextCursor all(doc);
+    all.beginEditBlock();
+    doc->setMarkdown(text, kDialect);
     style(doc);
+    all.endEditBlock();
     emit rendered();
 }
 

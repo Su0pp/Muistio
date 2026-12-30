@@ -30,6 +30,7 @@ Item {
         if (visible) reload()
     }
 
+    Component.onCompleted: reload()
     function focusFilter() { filter.forceActiveFocus(); filter.selectAll() }
 
     function loadCollapsed() {

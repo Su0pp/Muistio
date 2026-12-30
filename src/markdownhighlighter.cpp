@@ -89,7 +89,7 @@ MarkdownHighlighter::MarkdownHighlighter(QObject *parent)
     connect(&m_spellSignal, &QTimer::timeout, this, &MarkdownHighlighter::spellingChanged);
     // spell check switched, languages changed, a word added: mark again
     if (SpellChecker *sc = SpellChecker::instance())
-        connect(sc, &SpellChecker::changed, &m_colorTimer, qOverload<>(&QTimer::start));
+        connect(sc, &SpellChecker::changed, this, &MarkdownHighlighter::checkSpelling);
 }
 
 
@@ -307,11 +307,8 @@ void MarkdownHighlighter::highlightBlock(const QString &text)
     m_embedTarget.clear();
     highlightImpl(text);
     const int n = currentBlock().blockNumber();
-    // prose only: not in code blocks or front matter
-    if ((currentBlockState() == Normal || currentBlockState() == InCallout) && previousBlockState() != InFence && previousBlockState() != InFrontMatter
-        && previousBlockState() != InCalloutFence
-        && !(m_live && m_hiddenBlocks.contains(n)))
-        markMisspelled(text);
+    if (hasProse(n, currentBlockState(), previousBlockState()))
+        markMisspelled(currentBlock(), text);
     else if (currentBlockUserData()) {
         setCurrentBlockUserData(nullptr);
         m_spellSignal.start();
@@ -492,7 +489,7 @@ void MarkdownHighlighter::highlightImpl(const QString &text)
         if (!wiki.isEmpty() ? exts.contains(QFileInfo(wiki).suffix().toLower()) : true)
             m_imageSpec = spec;
         else if (isNoteEmbed(wiki))
-            m_embedTarget = wiki;
+            m_embedTarget = wiki, m_hasEmbeds = true;
     }
 
     // Table rows: monospace and with nothing hidden, so the columns line up
@@ -514,6 +511,7 @@ void MarkdownHighlighter::highlightImpl(const QString &text)
     int from = 0;
 
     if (callout.valid) {
+        m_hasCallouts = true;
         QTextCharFormat type = colored(ColorScheme::color(callout.type.color == QLatin1String("fgDim")
                                                               ? "textDim" : callout.type.color.toLatin1().constData(), "#7aa2f7"));
         type.setFontWeight(QFont::DemiBold);
@@ -725,7 +723,19 @@ void MarkdownHighlighter::highlightInline(const QString &text, int from)
 
 // ---------------------------------------------------------------- live preview data
 
-QVariantList MarkdownHighlighter::decorations() const
+int MarkdownHighlighter::lineEnd(int pos) const
+{
+    const QTextBlock b = document() ? document()->findBlock(pos) : QTextBlock();
+    return b.isValid() ? b.position() + b.length() - 1 : 0;
+}
+
+QString MarkdownHighlighter::lineBefore(int pos) const
+{
+    const QTextBlock b = document() ? document()->findBlock(pos) : QTextBlock();
+    return b.isValid() ? b.text().left(pos - b.position()) : QString();
+}
+
+QVariantList MarkdownHighlighter::decorations(int first, int last) const
 {
     static const QRegularExpression fenceRe(QStringLiteral("^\\s*(```|~~~)"));
     static const QRegularExpression headingRe(QStringLiteral("^(#{1,6})\\s+(.*?)\\s*#*\\s*$"));
@@ -742,6 +752,16 @@ QVariantList MarkdownHighlighter::decorations() const
         return out;
     bool inFence = false, inFront = false;
     for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        const bool inView = b.position() + b.length() > first && b.position() <= last;
+        // elsewhere only what decides how the lines in view are read
+        if (!inView) {
+            if (b.position() > last && !m_hasEmbeds)
+                break;
+            const QChar c = doc->characterAt(b.position());
+            if (!inFront && c != QLatin1Char('`') && c != QLatin1Char('~') && c != QLatin1Char(' ') && c != QLatin1Char('\t')
+                && c != QLatin1Char('!') && c != QLatin1Char('-'))
+                continue;
+        }
         const QString text = b.text();
         const int n = b.blockNumber();
         if (n == 0 && text.trimmed() == QLatin1String("---")) {
@@ -759,21 +779,25 @@ QVariantList MarkdownHighlighter::decorations() const
         }
         if (inFence || m_hiddenBlocks.contains(n))
             continue;
+        if (!inView && !text.contains(QLatin1String("![[")))
+            continue;
         const int pos = b.position();
+        // a line stays the same line when text before it changes
+        const auto id = [&b](const char *type) { return QLatin1String(type) + QString::number(b.fragmentIndex()); };
         if (const auto m = headingRe.match(text); m.hasMatch()) {
             const QString key = QString::number(m.capturedLength(1)) + QLatin1Char('|') + m.captured(2).trimmed();
-            out << QVariantMap{{"type", "heading"}, {"pos", pos}, {"block", n}, {"key", key},
+            out << QVariantMap{{"id", id("heading")}, {"type", "heading"}, {"pos", pos}, {"block", n}, {"key", key},
                                {"folded", m_folded.contains(key)}};
             continue;
         }
         if (ruleRe.match(text).hasMatch()) {
-            out << QVariantMap{{"type", "hr"}, {"pos", pos}, {"block", n}};
+            out << QVariantMap{{"id", id("hr")}, {"type", "hr"}, {"pos", pos}, {"block", n}};
             continue;
         }
         if (const auto m = imageLineRe.match(text); m.hasMatch()) {
             const QString wiki = m.captured(1).trimmed();
             if (!wiki.isEmpty() && !exts.contains(QFileInfo(wiki).suffix().toLower()) && isNoteEmbed(wiki)) {
-                out << QVariantMap{{"type", "embed"}, {"pos", pos}, {"block", n}, {"target", wiki},
+                out << QVariantMap{{"id", id("embed")}, {"type", "embed"}, {"pos", pos}, {"block", n}, {"target", wiki},
                                    {"h", m_embedHeights.value(wiki, 96)}};
                 continue;
             }
@@ -782,7 +806,7 @@ QVariantList MarkdownHighlighter::decorations() const
                 const QSize sz = imageSize(spec);
                 const QString file = resolveImage(spec);
                 if (sz.isValid() && !file.isEmpty())
-                    out << QVariantMap{{"type", "image"}, {"pos", pos}, {"block", n},
+                    out << QVariantMap{{"id", id("image")}, {"type", "image"}, {"pos", pos}, {"block", n},
                                        {"src", QUrl::fromLocalFile(file).toString()},
                                        {"w", sz.width()}, {"h", sz.height()}};
             }
@@ -791,7 +815,7 @@ QVariantList MarkdownHighlighter::decorations() const
         int from = 0;
         if (const auto m = quoteRe.match(text); m.hasMatch()) {
             if (b.userState() != InCallout && b.userState() != InCalloutFence)
-                out << QVariantMap{{"type", "quote"}, {"pos", pos}, {"block", n},
+                out << QVariantMap{{"id", id("quote")}, {"type", "quote"}, {"pos", pos}, {"block", n},
                                {"depth", m.captured(1).count(QLatin1Char('>'))}};
             from = m.capturedEnd(1);
         }
@@ -801,30 +825,34 @@ QVariantList MarkdownHighlighter::decorations() const
             if (due.valid()) {
                 const QDate today = QDate::currentDate();
                 const QString label = DueDate::label(due.date, today);
-                out << QVariantMap{{"type", "due"}, {"pos", pos + from + int(m.capturedEnd(0)) + due.dateAt}, {"block", n},
+                out << QVariantMap{{"id", id("due")}, {"type", "due"}, {"pos", pos + from + int(m.capturedEnd(0)) + due.dateAt}, {"block", n},
                                    {"iso", due.date.toString(Qt::ISODate)}, {"label", label},
                                    {"state", DueDate::state(due.date, today, m.captured(5) != QLatin1String(" "))},
                                    {"w", dueChipWidth(label, m_baseSize)}};
             }
             if (m.capturedLength(4) > 0)
-                out << QVariantMap{{"type", "task"}, {"pos", markerPos}, {"block", n},
+                out << QVariantMap{{"id", id("task")}, {"type", "task"}, {"pos", markerPos}, {"block", n},
                                    {"checked", m.captured(5) != QLatin1String(" ")},
                                    {"boxPos", pos + from + m.capturedStart(4) + 1}};
             else if (!m.captured(2).at(0).isDigit())
-                out << QVariantMap{{"type", "bullet"}, {"pos", markerPos}, {"block", n}};
+                out << QVariantMap{{"id", id("bullet")}, {"type", "bullet"}, {"pos", markerPos}, {"block", n}};
         }
     }
     // callouts: a card behind their lines
+    if (!m_hasCallouts)
+        return out;
     const QStringList lines = doc->toPlainText().split(QLatin1Char('\n'));
     const QVector<Callouts::Range> callouts = Callouts::find(lines);
     for (const Callouts::Range &c : callouts) {
-        const QTextBlock first = doc->findBlockByNumber(c.first);
-        if (!first.isValid() || m_hiddenBlocks.contains(c.first))
+        const QTextBlock begin = doc->findBlockByNumber(c.first);
+        if (!begin.isValid() || m_hiddenBlocks.contains(c.first) || begin.position() > last)
             continue;
         const bool collapsed = c.collapsed(m_folded);
-        const QTextBlock last = collapsed ? first : doc->findBlockByNumber(c.last);
-        out << QVariantMap{{"type", "callout"}, {"pos", first.position()}, {"block", c.first},
-                           {"start", first.position()}, {"end", last.position() + last.length() - 1},
+        const QTextBlock end = collapsed ? begin : doc->findBlockByNumber(c.last);
+        if (end.position() + end.length() < first)
+            continue;
+        out << QVariantMap{{"id", QStringLiteral("callout%1").arg(begin.fragmentIndex())}, {"type", "callout"}, {"pos", begin.position()}, {"block", c.first},
+                           {"start", begin.position()}, {"end", end.position() + end.length() - 1},
                            {"color", c.header.type.color}, {"icon", c.header.type.icon},
                            {"label", c.header.title.isEmpty() ? c.header.type.label : QString()},
                            {"key", c.header.fold.isNull() ? QString() : c.key}, {"collapsed", collapsed}};
@@ -1079,9 +1107,29 @@ QVector<MarkdownHighlighter::Word> MarkdownHighlighter::misspelled(const QString
     return out;
 }
 
-void MarkdownHighlighter::markMisspelled(const QString &text)
+// not in code blocks, front matter or folded lines
+bool MarkdownHighlighter::hasProse(int blockNumber, int state, int previousState) const
 {
-    const QTextBlock b = currentBlock();
+    return (state == Normal || state == InCallout) && previousState != InFence && previousState != InFrontMatter
+        && previousState != InCalloutFence && !(m_live && m_hiddenBlocks.contains(blockNumber));
+}
+
+// Only the marks: the text's formatting doesn't depend on spelling
+void MarkdownHighlighter::checkSpelling()
+{
+    QTextDocument *doc = document();
+    if (!doc)
+        return;
+    int previous = -1;
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (hasProse(b.blockNumber(), b.userState(), previous))
+            markMisspelled(b, b.text());
+        previous = b.userState();
+    }
+}
+
+void MarkdownHighlighter::markMisspelled(QTextBlock b, const QString &text)
+{
     int caretInBlock = -1;
     if (m_caret >= b.position() && m_caret <= b.position() + text.size())
         caretInBlock = m_caret - b.position();
@@ -1095,29 +1143,30 @@ void MarkdownHighlighter::markMisspelled(const QString &text)
     QVector<QPair<int, int>> list;
     for (const Word &w : words)
         list.append({w.start, w.length});
-    auto *old = static_cast<SpellData *>(currentBlockUserData());
+    auto *old = static_cast<SpellData *>(b.userData());
     if (!old ? !list.isEmpty() : old->words != list) {
         if (list.isEmpty()) {
-            setCurrentBlockUserData(nullptr);
+            b.setUserData(nullptr);
         } else {
             auto *d = new SpellData;
             d->words = list;
-            setCurrentBlockUserData(d);
+            b.setUserData(d);
         }
         m_spellSignal.start();
     }
 }
 
-QVariantList MarkdownHighlighter::misspellings() const
+QVariantList MarkdownHighlighter::misspellings(int from, int to) const
 {
     QVariantList out;
     QTextDocument *doc = document();
     if (!doc)
         return out;
-    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next())
+    for (QTextBlock b = doc->findBlock(qMax(0, from)); b.isValid() && b.position() <= to; b = b.next())
         if (auto *d = static_cast<SpellData *>(b.userData()))
-            for (const auto &w : d->words)
-                out << QVariantMap{{"pos", b.position() + w.first}, {"length", w.second}};
+            for (int i = 0; i < d->words.size(); ++i)
+                out << QVariantMap{{"id", QStringLiteral("%1.%2").arg(b.fragmentIndex()).arg(i)},
+                                   {"pos", b.position() + d->words[i].first}, {"length", d->words[i].second}};
     return out;
 }
 
