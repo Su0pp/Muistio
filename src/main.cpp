@@ -1,3 +1,5 @@
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -8,6 +10,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
+#include <QStandardPaths>
 #include <QSurfaceFormat>
 
 #include "markdownhighlighter.h"
@@ -152,6 +155,27 @@ static QString serverName()
     return QStringLiteral("muistio-") + user;
 }
 
+// Qt keeps the compiled interface in the cache folder and goes by file dates to
+// see whether it's still right. In the Nix store every file has the same date,
+// so after an update the old interface would stay: start over when the program
+// is another one than last time.
+static void dropStaleQmlCache()
+{
+    const QFileInfo program(QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath());
+    if (program.lastModified().toSecsSinceEpoch() > 1)
+        return; // a real date
+    const QString cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    QFile made(cache + QStringLiteral("/qmlcache-program"));
+    const QByteArray now = program.filePath().toUtf8();
+    if (made.open(QIODevice::ReadOnly) && made.readAll() == now)
+        return;
+    made.close();
+    QDir(cache + QStringLiteral("/qmlcache")).removeRecursively();
+    QDir().mkpath(cache);
+    if (made.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        made.write(now);
+}
+
 int main(int argc, char *argv[])
 {
     QStringList args;
@@ -246,6 +270,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setDesktopFileName(QStringLiteral("muistio"));
     QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("muistio")));
 
+    dropStaleQmlCache();
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     ColorScheme scheme; // wallpaper colours, shared engine with Kansio and Kuva

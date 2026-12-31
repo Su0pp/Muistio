@@ -58,3 +58,23 @@ jobs:
 
       - name: Start the app
         run: sh .github/scripts/smoke-test.sh build/muistio
+
+  nix:
+    name: NixOS
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Nix
+        run: curl -fsSL https://nixos.org/nix/install | sh -s -- --daemon --yes
+
+      # path: because Nix can't read SHA-256 git repositories. The package starts
+      # the app as part of the build.
+      - name: Build and start the app
+        shell: bash
+        run: |
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          export NIX_CONFIG="experimental-features = nix-command flakes"
+          nix build -L "path:$PWD"
+          ./result/bin/muistio --version

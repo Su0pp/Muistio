@@ -146,6 +146,8 @@ Material 3 Expressive shapes, and able to take its colours from your wallpaper.
 
 ## Dependencies
 
+On NixOS, skip to [NixOS](#nixos): the package brings everything below.
+
 To build you need **Qt 6.4 or newer** (Qt Base and Qt Declarative, including the Quick Controls,
 Shapes and Dialogs QML modules), **CMake 3.16+** and a **C++17 compiler**. Qt's private headers are
 optional but recommended: with them, folded sections also collapse their blank lines. Arch's
@@ -182,7 +184,7 @@ sudo dnf install hunspell-devel hunspell-en-US libvoikko-devel malaga-suomi-voik
 ```
 To build without it even when the libraries are installed, add `-DMUISTIO_SPELLCHECK=OFF` when
 configuring. Muistio finds Hunspell dictionaries in `/usr/share/hunspell`, `/usr/share/myspell` and
-`~/.local/share/hunspell`.
+`~/.local/share/hunspell`, and in the same folders under `$XDG_DATA_DIRS`.
 
 **Optional**
 - Qt's SVG plugin, to show SVG pictures and badges in notes: `qt6-svg` on Arch, `libqt6svg6` on Debian
@@ -212,6 +214,53 @@ To install somewhere else, add `-DCMAKE_INSTALL_PREFIX=/usr` (or another prefix)
 ```sh
 sudo xargs rm < build/install_manifest.txt
 ```
+
+### NixOS
+
+Add Muistio to the flake of your system. The address is that of the archive, because Nix can't read
+this repository's SHA-256 git history, so `github:Su0pp/Muistio` doesn't work:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    muistio.url = "https://github.com/Su0pp/Muistio/archive/refs/heads/main.tar.gz";
+    muistio.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, muistio, ... }: {
+    nixosConfigurations.my-computer = nixpkgs.lib.nixosSystem {
+      modules = [
+        ./configuration.nix
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            muistio.packages.${pkgs.stdenv.hostPlatform.system}.default
+          ];
+        })
+      ];
+    };
+  };
+}
+```
+
+`nix flake update muistio` and a rebuild bring a newer version. Run it too if Nix says the hash of the
+archive doesn't match, which happens after the repository has changed. To try Muistio without
+installing it:
+
+```sh
+nix run https://github.com/Su0pp/Muistio/archive/refs/heads/main.tar.gz
+```
+
+Spell checking for English and Finnish comes with the package. For other languages, add their
+dictionaries to your system, such as `pkgs.hunspellDicts.sv_SE`, and choose them in Settings. To open
+Markdown files with Muistio by default:
+
+```nix
+xdg.mime.defaultApplications."text/markdown" = "muistio.desktop";
+```
+
+In a folder you cloned, use `nix build path:.` for the package, and `nix develop path:.` for a shell
+in which the CMake commands above work.
 
 ## Usage
 
@@ -373,6 +422,7 @@ turn on *Strict line breaks* for standard Markdown behaviour.
 | `src/markdownrenderer.*` | Reading view: Markdown rendering, checkboxes, quotes, folding |
 | `src/colorscheme.*` | Wallpaper colours (shared with Kansio) |
 | `qml/` | The interface; `Theme.qml` holds colours, shapes and motion |
+| `flake.nix`, `nix/` | The package for NixOS |
 | `data/` | Desktop entry and icon |
 | `docs/` | Screenshots for this README |
 | `.github/` | Build check that runs on every push |

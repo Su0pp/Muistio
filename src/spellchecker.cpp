@@ -172,15 +172,16 @@ void SpellChecker::setLanguages(const QStringList &codes)
     emit changed();
 }
 
-// where Hunspell dictionaries live on common distributions
+// where Hunspell dictionaries live: the system's data folders (on NixOS they're
+// only known from XDG_DATA_DIRS), then the usual places
 static QStringList hunspellDirs()
 {
-    QStringList dirs{QDir::homePath() + QStringLiteral("/.local/share/hunspell"),
-                     QStringLiteral("/usr/share/hunspell"), QStringLiteral("/usr/share/myspell"),
-                     QStringLiteral("/usr/share/myspell/dicts"), QStringLiteral("/usr/local/share/hunspell")};
-    const QString extra = qEnvironmentVariable("DICPATH");
-    if (!extra.isEmpty())
-        dirs = extra.split(QLatin1Char(':')) + dirs;
+    QStringList dirs = qEnvironmentVariable("DICPATH").split(QLatin1Char(':'), Qt::SkipEmptyParts);
+    QStringList data = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    data << QStringLiteral("/usr/share") << QStringLiteral("/usr/local/share");
+    for (const QString &d : std::as_const(data))
+        dirs << d + QStringLiteral("/hunspell") << d + QStringLiteral("/myspell") << d + QStringLiteral("/myspell/dicts");
+    dirs.removeDuplicates();
     return dirs;
 }
 
