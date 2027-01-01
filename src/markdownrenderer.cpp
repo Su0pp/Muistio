@@ -1097,7 +1097,7 @@ void MarkdownRenderer::style(QTextDocument *doc) const
                     // cell share that cell
                     if (auto *t = qobject_cast<QTextTable *>(doc->frameAt(f.position()))) {
                         const int cols = qMax(1, t->columns());
-                        qreal cellW = (m_width - 2) / cols - 2 * 8 - 1;
+                        qreal cellW = (maxW - 2) / cols - 2 * 8 - 1; // maxW: inside a callout there's less
                         int imagesInCell = 0;
                         const QTextTableCell cell = t->cellAt(f.position());
                         for (QTextBlock cb = doc->findBlock(cell.firstPosition());
@@ -1506,8 +1506,9 @@ void MarkdownRenderer::render()
     QTextCursor all(doc);
     all.beginEditBlock();
     doc->setMarkdown(text, kDialect);
-    style(doc);
     all.endEditBlock();
+    // not in the same edit: tables can't be found in the document until it ends
+    style(doc);
     emit rendered();
 }
 

@@ -189,6 +189,8 @@ configuring. Muistio finds Hunspell dictionaries in `/usr/share/hunspell`, `/usr
 **Optional**
 - Qt's SVG plugin, to show SVG pictures and badges in notes: `qt6-svg` on Arch, `libqt6svg6` on Debian
   and Ubuntu, `qt6-qtsvg` on Fedora.
+- Qt's extra image formats, to show WebP pictures: `qt6-imageformats` on Arch,
+  `qt6-image-formats-plugins` on Debian and Ubuntu, `qt6-qtimageformats` on Fedora.
 - A monospace font such as JetBrains Mono or Fira Code, used for code if installed.
 - For wallpaper colours: [hyprpaper](https://github.com/hyprwm/hyprpaper) (through `hyprctl`), or a
   shell that writes its wallpaper to `~/.local/state/shell-new/`. Without either, Muistio uses
